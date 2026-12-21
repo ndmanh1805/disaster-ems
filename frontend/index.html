@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phần mềm Điều phối Các Đội Cấp cứu</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand" data-i18n="app_title">PHẦN MỀM ĐIỀU PHỐI CÁC ĐỘI CẤP CỨU</span>
+    </div>
+    <div class="topbar-right">
+      <select class="lang-select" aria-label="Language">
+        <option value="vi">Tiếng Việt</option>
+        <option value="en">English</option>
+      </select>
+    </div>
+  </header>
+
+  <main class="portal-wrapper">
+    <h1 class="portal-title" data-i18n="choose_portal_title">Chọn cổng giao diện làm việc</h1>
+
+    <section class="portal-grid">
+      <article class="portal-card">
+        <div class="portal-num">1</div>
+        <h2 data-i18n="portal_coord_title">Trung tâm điều phối</h2>
+        <p data-i18n="portal_coord_desc">Bản đồ, đội cấp cứu, tài nguyên, giám sát</p>
+        <a href="coordinator.html" class="btn btn-primary" data-i18n="enter_portal">Vào giao diện</a>
+      </article>
+
+      <article class="portal-card">
+        <div class="portal-num">2</div>
+        <h2 data-i18n="portal_team_title">Đội cấp cứu</h2>
+        <p data-i18n="portal_team_desc">Đăng ký, nhiệm vụ, báo cáo nhanh</p>
+        <a href="team.html" class="btn btn-primary" data-i18n="enter_portal">Vào giao diện</a>
+      </article>
+
+      <article class="portal-card">
+        <div class="portal-num">3</div>
+        <h2 data-i18n="portal_hosp_title">Bệnh viện / Cơ sở y tế</h2>
+        <p data-i18n="portal_hosp_desc">Năng lực tiếp nhận, ca chuyển đến</p>
+        <a href="hospital.html" class="btn btn-primary" data-i18n="enter_portal">Vào giao diện</a>
+      </article>
+    </section>
+  </main>
+
+  <script src="js/i18n.js"></script>
+</body>
+</html>

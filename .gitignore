@@ -1,0 +1,15 @@
+# Môi trường ảo & cache Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# File chứa mật khẩu DB & API Key (tuyệt đối không đẩy lên Git)
+.env
+backend/.env
+
+# File tạm hệ điều hành & IDE
+.vscode/
+.DS_Store
+Thumbs.db

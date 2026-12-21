@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Emergency Team - Disaster EMS</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="index.html" class="brand" data-i18n="app_short">ĐIỀU PHỐI CẤP CỨU</a>
+      <span id="team-page-title" class="page-subtitle" data-i18n="team_title_missions">Nhiệm vụ được giao</span>
+    </div>
+    <div class="topbar-right">
+      <span id="ws-dot" class="ws-dot" title="Realtime"></span>
+      <select class="lang-select" aria-label="Language">
+        <option value="vi">VI</option>
+        <option value="en">EN</option>
+      </select>
+    </div>
+  </header>
+
+  <main class="mobile-shell">
+    <!-- Thanh chọn đội đang thao tác -->
+    <div class="card" style="padding:12px;">
+      <div class="flex-between mb-12">
+        <label style="font-weight:700; color:var(--navy); font-size:13px;" data-i18n="active_team_lbl">Đội đang thao tác:</label>
+        <div class="flex-gap">
+          <button id="btn-open-register" class="btn btn-outline btn-sm" data-i18n="btn_register_new_team">+ Đăng ký đội mới</button>
+          <a href="index.html" class="btn btn-ghost btn-sm" data-i18n="switch_portal_short">Đổi cổng</a>
+        </div>
+      </div>
+      <select id="active-team-select" class="input"></select>
+    </div>
+
+    <!-- ==================== TAB 1: NHIỆM VỤ & KẾT NỐI ==================== -->
+    <section id="tab-missions" class="team-tab">
+      <div id="mission-main-box">
+        <div id="missions-container"></div>
+      </div>
+
+      <div id="connect-subview" class="hidden">
+        <div class="flex-between mb-12">
+          <h3 style="margin:0; color:var(--navy);" data-i18n="team_title_connect">Kết nối cơ sở y tế / hỗ trợ</h3>
+          <button id="btn-back-missions" class="btn btn-ghost btn-sm" data-i18n="btn_back_missions">← Quay lại nhiệm vụ</button>
+        </div>
+
+        <div class="grid-2 mb-12">
+          <button id="conn-mode-hosp" class="btn btn-primary" data-i18n="tab_medical_facility">Cơ sở y tế</button>
+          <button id="conn-mode-supp" class="btn btn-outline" data-i18n="tab_support_force">Lực lượng hỗ trợ</button>
+        </div>
+
+        <!-- Kết nối Bệnh viện / Trạm y tế -->
+        <div id="conn-hosp-panel" class="card">
+          <div class="flex-between mb-12">
+            <h4 class="card-title" style="margin:0;" data-i18n="nearest_hospitals">Cơ sở y tế gần nhất</h4>
+            <label class="text-muted" style="font-size:12px;">
+              <input type="checkbox" id="conn-only-avail" /> <span data-i18n="only_available_beds">Chỉ hiện nơi còn giường</span>
+            </label>
+          </div>
+          <div id="nearby-hospitals-list" class="mb-12"></div>
+
+          <div class="grid-2">
+            <div class="form-group">
+              <label data-i18n="num_victims_req">Số nạn nhân *</label>
+              <input id="conn-victims" type="number" class="input" value="1" min="1" />
+            </div>
+            <div class="form-group">
+              <label data-i18n="eta_mins_req">Đến sau (phút) *</label>
+              <input id="conn-eta" type="number" class="input" value="15" min="1" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label data-i18n="urgency_level_req">Mức độ khẩn cấp *</label>
+            <select id="conn-urgency" class="input">
+              <option value="nguy_kich" data-i18n="st_nguy_kich">Nguy kịch</option>
+              <option value="khan_cap" selected data-i18n="st_khan_cap">Khẩn cấp</option>
+              <option value="trung_binh" data-i18n="st_trung_binh">Trung bình</option>
+              <option value="nhe" data-i18n="st_nhe">Nhẹ</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label data-i18n="preliminary_cond">Tình trạng sơ bộ</label>
+            <input id="conn-condition" class="input" data-i18n-placeholder="preliminary_cond_ph" placeholder="VD: Đa chấn thương, gãy xương đùi..." />
+          </div>
+          <div class="form-group">
+            <label data-i18n="prep_req_lbl">Yêu cầu chuẩn bị</label>
+            <input id="conn-prep" class="input" data-i18n-placeholder="prep_req_ph" placeholder="VD: Phòng mổ, máu dự trữ..." />
+          </div>
+          <button id="btn-send-hosp-conn" class="btn btn-primary btn-block" data-i18n="btn_send_conn">Gửi kết nối</button>
+
+          <h4 class="card-title mt-12" data-i18n="hosp_responses_title">Phản hồi từ cơ sở y tế</h4>
+          <div id="team-connections-history"></div>
+        </div>
+
+        <!-- Kết nối Lực lượng hỗ trợ -->
+        <div id="conn-supp-panel" class="card hidden">
+          <h4 class="card-title" data-i18n="supp_req_title">Yêu cầu phối hợp lực lượng hỗ trợ</h4>
+          <div class="form-group">
+            <label data-i18n="disaster_zone">Khu vực thảm họa</label>
+            <select id="supp-disaster" class="input"></select>
+          </div>
+          <div class="form-group">
+            <label data-i18n="supp_force_lbl">Lực lượng hỗ trợ *</label>
+            <select id="supp-force" class="input"></select>
+          </div>
+          <div class="form-group">
+            <label data-i18n="supp_note_lbl">Nội dung yêu cầu phối hợp *</label>
+            <textarea id="supp-note" class="input" rows="3" data-i18n-placeholder="supp_note_ph" placeholder="VD: Cần hỗ trợ phá dỡ cấu kiện sập đổ, mở đường tiếp cận..."></textarea>
+          </div>
+          <button id="btn-send-supp-conn" class="btn btn-primary btn-block" data-i18n="btn_send_supp">Gửi yêu cầu hỗ trợ</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: HỒ SƠ ĐỘI & ĐĂNG KÝ ==================== -->
+    <section id="tab-profile" class="team-tab hidden">
+      <div id="profile-edit-box" class="card">
+        <div class="flex-between mb-12">
+          <div>
+            <h3 class="card-title" style="margin:0;" id="prof-title" data-i18n="team_title_profile">Hồ sơ năng lực đội</h3>
+            <span class="text-muted" id="prof-updated"></span>
+          </div>
+          <div id="prof-status-badge"></div>
+        </div>
+
+        <div id="prof-coordinator-note" class="alert-bar hidden"></div>
+
+        <div class="form-group">
+          <label data-i18n="avail_staff_req">Nhân lực khả dụng *</label>
+          <input id="prof-staff" type="number" class="input" min="0" />
+        </div>
+
+        <div class="form-group">
+          <label data-i18n="skills_toggle_lbl">Kỹ năng chuyên môn (chạm để bật/tắt)</label>
+          <div id="prof-skills-chips" class="chip-group"></div>
+        </div>
+
+        <div class="form-group">
+          <div class="flex-between mb-12">
+            <label style="margin:0;" data-i18n="equip_supplies_lbl">Trang thiết bị & vật tư</label>
+            <button id="btn-prof-add-item" class="btn btn-outline btn-sm" data-i18n="btn_add_item">+ Thêm hạng mục</button>
+          </div>
+          <div id="prof-items-list"></div>
+        </div>
+
+        <div class="form-group">
+          <label data-i18n="current_loc_lbl">Vị trí hiện tại (chạm bản đồ để cập nhật)</label>
+          <div id="prof-map" class="map-box sm mb-12"></div>
+          <div class="grid-2">
+            <input id="prof-lat" type="number" step="0.0001" class="input" data-i18n-placeholder="lat_lbl" placeholder="Vĩ độ" />
+            <input id="prof-lon" type="number" step="0.0001" class="input" data-i18n-placeholder="lon_lbl" placeholder="Kinh độ" />
+          </div>
+        </div>
+
+        <button id="btn-save-profile" class="btn btn-primary btn-block" data-i18n="btn_save_updates">Lưu cập nhật</button>
+      </div>
+
+      <!-- Đăng ký đội cấp cứu mới -->
+      <div id="register-team-box" class="card hidden">
+        <div class="flex-between mb-12">
+          <h3 class="card-title" style="margin:0;" data-i18n="team_title_register">Đăng ký đội cấp cứu</h3>
+          <button id="btn-cancel-register" class="btn btn-ghost btn-sm" data-i18n="cancel">Hủy</button>
+        </div>
+
+        <h4 class="card-title" data-i18n="reg_sec_1">1. Thông tin chung</h4>
+        <div class="form-group">
+          <label data-i18n="team_name_req">Tên đội *</label>
+          <input id="reg-name" class="input" data-i18n-placeholder="team_name_ph" placeholder="VD: Đội Cứu hộ Y tế Số 5" />
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label data-i18n="category_req">Phân loại *</label>
+            <select id="reg-scope" class="input">
+              <option value="trong_nuoc" data-i18n="domestic">Trong nước</option>
+              <option value="ngoai_nuoc" data-i18n="international">Ngoài nước</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label data-i18n="country_loc_req">Quốc gia / địa phương *</label>
+            <input id="reg-country" class="input" value="Việt Nam – Hà Nội" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label data-i18n="org_lbl">Tổ chức chủ quản</label>
+          <input id="reg-org" class="input" data-i18n-placeholder="org_ph" placeholder="VD: Trung tâm Cấp cứu 115" />
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label data-i18n="contact_person_req">Người liên hệ *</label>
+            <input id="reg-contact" class="input" data-i18n-placeholder="contact_person_ph" placeholder="BS. Nguyễn Văn A" />
+          </div>
+          <div class="form-group">
+            <label data-i18n="phone_req">Số điện thoại *</label>
+            <input id="reg-phone" class="input" placeholder="09xx xxx xxx" />
+          </div>
+        </div>
+
+        <h4 class="card-title" data-i18n="reg_sec_2">2. Vị trí đóng quân / tập kết</h4>
+        <div id="reg-map" class="map-box sm mb-12"></div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label data-i18n="lat_lbl">Vĩ độ</label>
+            <input id="reg-lat" type="number" step="0.0001" class="input" value="21.0285" />
+          </div>
+          <div class="form-group">
+            <label data-i18n="lon_lbl">Kinh độ</label>
+            <input id="reg-lon" type="number" step="0.0001" class="input" value="105.8542" />
+          </div>
+        </div>
+
+        <h4 class="card-title" data-i18n="reg_sec_3">3. Nhân lực & kỹ năng</h4>
+        <div class="form-group">
+          <label data-i18n="total_staff_req">Tổng số nhân lực *</label>
+          <input id="reg-staff" type="number" class="input" value="12" min="1" />
+        </div>
+        <div id="reg-roles-list" class="mb-12"></div>
+        <button id="btn-reg-add-role" class="btn btn-ghost btn-sm mb-12" data-i18n="btn_add_role">+ Thêm vai trò nhân lực</button>
+
+        <div class="form-group">
+          <label data-i18n="key_skills_lbl">Kỹ năng nổi bật</label>
+          <div id="reg-skills-chips" class="chip-group"></div>
+        </div>
+
+        <h4 class="card-title" data-i18n="reg_sec_4">4. Trang thiết bị & vật tư</h4>
+        <div id="reg-items-list" class="mb-12"></div>
+        <button id="btn-reg-add-item" class="btn btn-outline btn-block mb-12" data-i18n="btn_add_item">+ Thêm hạng mục</button>
+
+        <button id="btn-submit-register" class="btn btn-primary btn-block" data-i18n="btn_finish_register">Hoàn tất đăng ký</button>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: TÀI NGUYÊN ==================== -->
+    <section id="tab-resources" class="team-tab hidden">
+      <div class="card">
+        <h3 class="card-title" data-i18n="receive_res_title">Nhận tài nguyên</h3>
+        <div id="team-distributions-box"></div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title" data-i18n="request_res_title">Yêu cầu tài nguyên</h3>
+        <div class="form-group">
+          <label data-i18n="res_group_req">Nhóm tài nguyên *</label>
+          <select id="req-group" class="input">
+            <option value="" data-i18n="all_groups">Tất cả nhóm</option>
+            <option value="xe_cuu_thuong" data-i18n="grp_xe_cuu_thuong">Xe cứu thương</option>
+            <option value="thuoc_men" data-i18n="grp_thuoc_men">Thuốc men</option>
+            <option value="thiet_bi_y_te" data-i18n="grp_thiet_bi_y_te">Thiết bị y tế</option>
+            <option value="vat_tu_tieu_hao" data-i18n="grp_vat_tu_tieu_hao">Vật tư tiêu hao</option>
+          </select>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label data-i18n="res_name_req">Tên tài nguyên *</label>
+            <select id="req-res-id" class="input"></select>
+          </div>
+          <div class="form-group">
+            <label data-i18n="qty_req">Số lượng *</label>
+            <input id="req-qty" type="number" class="input" value="10" min="1" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label data-i18n="urgency_level_req">Mức độ khẩn cấp *</label>
+          <div class="grid-3" id="req-urgency-btns">
+            <button type="button" class="btn btn-danger" data-val="khan_cap" data-i18n="st_khan_cap">Khẩn cấp</button>
+            <button type="button" class="btn btn-outline" data-val="cao" data-i18n="st_cao">Cao</button>
+            <button type="button" class="btn btn-outline" data-val="binh_thuong" data-i18n="st_binh_thuong">Bình thường</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label data-i18n="need_desc_req">Mô tả nhu cầu *</label>
+          <input id="req-reason" class="input" data-i18n-placeholder="need_desc_ph" placeholder="VD: Nhiều nạn nhân bị thương phần mềm..." />
+        </div>
+
+        <div class="form-group">
+          <label data-i18n="pickup_point_lbl">Điểm nhận (mặc định: vị trí hiện tại của đội)</label>
+          <div id="req-map" class="map-box sm"></div>
+        </div>
+
+        <button id="btn-submit-req" class="btn btn-primary btn-block" data-i18n="btn_send_request">Gửi yêu cầu</button>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: BÁO CÁO NHANH ==================== -->
+    <section id="tab-reports" class="team-tab hidden">
+      <div id="rep-select-box" class="card">
+        <h3 class="card-title" data-i18n="select_report_tpl">Chọn mẫu báo cáo</h3>
+        <div id="rep-templates-list" class="mb-12"></div>
+
+        <h4 class="card-title" data-i18n="drafts_waiting">Bản nháp chờ gửi</h4>
+        <div id="rep-drafts-list" class="mb-12"></div>
+
+        <h4 class="card-title" data-i18n="recent_sent_reports">Báo cáo đã gửi gần đây</h4>
+        <div id="rep-sent-list"></div>
+      </div>
+
+      <div id="rep-form-box" class="card hidden">
+        <div class="flex-between mb-12">
+          <h3 class="card-title" style="margin:0;" id="rep-form-title"></h3>
+          <button id="btn-rep-back" class="btn btn-ghost btn-sm" data-i18n="btn_pick_other_tpl">← Chọn mẫu khác</button>
+        </div>
+
+        <div class="card" style="background:#f0f5fb; padding:10px 12px;" id="rep-auto-meta"></div>
+
+        <div class="form-group">
+          <label data-i18n="firstaid_count_req">Số người đã sơ cứu *</label>
+          <div class="stepper">
+            <button type="button" onclick="stepInput('rep-firstaid', -1)">−</button>
+            <input id="rep-firstaid" type="number" class="input" value="0" min="0" />
+            <button type="button" onclick="stepInput('rep-firstaid', 1)">+</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label data-i18n="transfer_count_req">Số người chuyển viện *</label>
+          <div class="stepper">
+            <button type="button" onclick="stepInput('rep-transfer', -1)">−</button>
+            <input id="rep-transfer" type="number" class="input" value="0" min="0" />
+            <button type="button" onclick="stepInput('rep-transfer', 1)">+</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label data-i18n="situation_level_req">Mức độ tình hình *</label>
+          <div class="grid-3" id="rep-level-btns">
+            <button type="button" class="btn btn-outline" data-val="on_dinh" data-i18n="lvl_on_dinh">Ổn định</button>
+            <button type="button" class="btn btn-primary" data-val="phuc_tap" data-i18n="lvl_phuc_tap">Phức tạp</button>
+            <button type="button" class="btn btn-outline" data-val="nguy_cap" data-i18n="lvl_nguy_cap">Nguy cấp</button>
+          </div>
+        </div>
+
+        <div id="rep-dynamic-fields"></div>
+
+        <div class="form-group">
+          <label data-i18n="actual_note_lbl">Ghi chú thực tế</label>
+          <textarea id="rep-note" class="input" rows="2" data-i18n-placeholder="actual_note_ph" placeholder="VD: Nước đang rút chậm, cần thêm băng gạc..."></textarea>
+        </div>
+
+        <div class="grid-2">
+          <button id="btn-save-draft" class="btn btn-outline btn-block" data-i18n="btn_save_draft">Lưu nháp</button>
+          <button id="btn-send-report" class="btn btn-primary btn-block" data-i18n="btn_send_report">Gửi báo cáo</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <button class="active" data-tab="missions" data-i18n="tab_missions">Nhiệm vụ</button>
+    <button data-tab="profile" data-i18n="tab_profile">Hồ sơ đội</button>
+    <button data-tab="resources" data-i18n="tab_resources">Tài nguyên</button>
+    <button data-tab="reports" data-i18n="tab_reports">Báo cáo</button>
+  </nav>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/team.js"></script>
+</body>
+</html>

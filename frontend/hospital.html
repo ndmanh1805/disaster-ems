@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Medical Facility - Disaster EMS</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="index.html" class="brand" data-i18n="app_short">ĐIỀU PHỐI CẤP CỨU</a>
+      <span id="hosp-page-subtitle" class="page-subtitle" data-i18n="hosp_title_info">Thông tin tiếp nhận cơ sở y tế</span>
+    </div>
+    <div class="topbar-right">
+      <span id="ws-dot" class="ws-dot" title="Realtime"></span>
+      <span class="role-label" data-i18n="portal_hosp_title">Bệnh viện / Cơ sở y tế</span>
+      <select class="lang-select" aria-label="Language">
+        <option value="vi">VI | Tiếng Việt</option>
+        <option value="en">EN | English</option>
+      </select>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <button class="nav-item active" data-view="info" data-i18n="hosp_nav_info">Thông tin tiếp nhận</button>
+      <button class="nav-item" data-view="incoming" data-i18n="hosp_nav_incoming">Ca chuyển đến</button>
+      <button class="nav-item" data-view="resources" data-i18n="hosp_nav_request">Yêu cầu tài nguyên</button>
+      <div class="sidebar-footer">
+        <a href="index.html" class="btn btn-ghost btn-block btn-sm" data-i18n="back_home">← Đổi cổng giao diện</a>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <div class="card" style="padding:12px 16px;">
+        <div class="flex-between">
+          <div class="flex-gap" style="flex:1;">
+            <strong style="color:var(--navy);" data-i18n="active_hosp_lbl">Cơ sở y tế đang thao tác:</strong>
+            <select id="active-hospital-select" class="input" style="max-width:380px;"></select>
+          </div>
+          <button id="btn-new-hospital" class="btn btn-outline btn-sm" data-i18n="btn_new_hosp">+ Khai báo cơ sở y tế mới</button>
+        </div>
+      </div>
+
+      <!-- ==================== THÔNG TIN TIẾP NHẬN CƠ SỞ Y TẾ ==================== -->
+      <section id="view-info" class="hosp-view">
+        <div class="split-main-side" style="grid-template-columns: 1fr 1fr;">
+          <div class="card" style="margin:0;">
+            <div class="flex-between mb-12">
+              <h3 class="card-title" style="margin:0;" id="hosp-form-title" data-i18n="receiving_capacity">Năng lực tiếp nhận</h3>
+              <span class="text-muted" id="hosp-updated-at"></span>
+            </div>
+
+            <div class="form-group">
+              <label data-i18n="hosp_name_req">Tên cơ sở *</label>
+              <input id="hosp-name" class="input" data-i18n-placeholder="hosp_name_ph" placeholder="VD: Bệnh viện Bạch Mai" />
+            </div>
+
+            <div class="grid-2">
+              <div class="form-group">
+                <label data-i18n="hosp_type_req">Loại cơ sở *</label>
+                <select id="hosp-type" class="input">
+                  <option value="benh_vien" data-i18n="type_benh_vien">Bệnh viện</option>
+                  <option value="tram_y_te" data-i18n="type_tram_y_te">Trạm y tế</option>
+                  <option value="co_so_y_te_khac" data-i18n="type_co_so_y_te_khac">Cơ sở y tế khác</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label data-i18n="contact_info_req">Thông tin liên hệ *</label>
+                <input id="hosp-phone" class="input" placeholder="024 xxxx xxxx" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label data-i18n="address_lbl">Địa chỉ</label>
+              <input id="hosp-address" class="input" data-i18n-placeholder="address_ph" placeholder="Số nhà, đường, quận/huyện..." />
+            </div>
+
+            <div class="grid-2">
+              <div class="form-group">
+                <label data-i18n="free_beds_req">Số giường cấp cứu trống *</label>
+                <input id="hosp-free-beds" type="number" class="input" min="0" value="10" />
+              </div>
+              <div class="form-group">
+                <label data-i18n="total_beds_lbl">Tổng số giường cấp cứu</label>
+                <input id="hosp-total-beds" type="number" class="input" min="0" value="40" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label data-i18n="specs_input_lbl">Chuyên khoa tiếp nhận (cách nhau bởi dấu phẩy)</label>
+              <input id="hosp-specs" class="input" data-i18n-placeholder="specs_input_ph" placeholder="VD: Hồi sức, Chấn thương, Phẫu thuật" />
+            </div>
+
+            <div class="form-group">
+              <label data-i18n="receiving_status_req">Trạng thái tiếp nhận *</label>
+              <div class="grid-3" id="hosp-status-btns">
+                <button type="button" class="btn btn-success" data-val="san_sang" data-i18n="st_san_sang">Sẵn sàng</button>
+                <button type="button" class="btn btn-outline" data-val="han_che" data-i18n="st_han_che">Hạn chế</button>
+                <button type="button" class="btn btn-outline" data-val="qua_tai" data-i18n="st_qua_tai">Quá tải</button>
+              </div>
+            </div>
+
+            <div class="flex-gap mt-12">
+              <button id="btn-save-hospital" class="btn btn-primary" style="flex:1;" data-i18n="update">Cập nhật</button>
+              <button id="btn-cancel-new-hosp" class="btn btn-ghost hidden" data-i18n="btn_cancel_new_hosp">Hủy tạo mới</button>
+            </div>
+          </div>
+
+          <div class="card" style="margin:0;">
+            <h3 class="card-title" data-i18n="hosp_map_title">Vị trí trên bản đồ (kéo ghim để chỉnh)</h3>
+            <div id="hosp-edit-map" class="map-box mb-12" style="height:370px;"></div>
+            <div class="grid-2">
+              <div class="form-group" style="margin:0;">
+                <label data-i18n="lat_lbl">Vĩ độ</label>
+                <input id="hosp-lat" type="number" step="0.0001" class="input" value="21.0023" />
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label data-i18n="lon_lbl">Kinh độ</label>
+                <input id="hosp-lon" type="number" step="0.0001" class="input" value="105.8408" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== CA CHUYỂN ĐẾN ==================== -->
+      <section id="view-incoming" class="hosp-view hidden">
+        <div class="card">
+          <h3 class="card-title" data-i18n="incoming_list_title">Danh sách ca chuyển viện đến cơ sở</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th data-i18n="col_case_code">Mã ca</th>
+                  <th data-i18n="col_sender_team">Đội gửi</th>
+                  <th data-i18n="col_victims">Nạn nhân</th>
+                  <th data-i18n="col_cond_urgency">Tình trạng / Mức độ</th>
+                  <th data-i18n="col_eta_arrive">Dự kiến đến</th>
+                  <th data-i18n="status">Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody id="incoming-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="split-main-side" style="grid-template-columns: 1fr 1fr;">
+          <div class="card" style="margin:0;" id="incoming-detail-card">
+            <h3 class="card-title" data-i18n="incoming_detail_title">Chi tiết ca chuyển đến</h3>
+            <p class="text-muted" data-i18n="incoming_detail_hint">Chọn một ca trong bảng phía trên để xem yêu cầu chuẩn bị và phản hồi tiếp nhận.</p>
+          </div>
+
+          <div class="card" style="margin:0;">
+            <h3 class="card-title" data-i18n="incoming_map_title">Vị trí đội chuyển viện & Cơ sở y tế</h3>
+            <div id="incoming-map" class="map-box" style="height:320px;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== YÊU CẦU & NHẬN TÀI NGUYÊN ==================== -->
+      <section id="view-resources" class="hosp-view hidden">
+        <div class="split-main-side" style="grid-template-columns: 1fr 1fr;">
+          <div class="card" style="margin:0;">
+            <h3 class="card-title" data-i18n="hosp_req_res_title">Gửi yêu cầu tài nguyên y tế</h3>
+            <div class="form-group">
+              <label data-i18n="res_group_req">Nhóm tài nguyên *</label>
+              <select id="hreq-group" class="input">
+                <option value="" data-i18n="all_groups">Tất cả nhóm</option>
+                <option value="xe_cuu_thuong" data-i18n="grp_xe_cuu_thuong">Xe cứu thương</option>
+                <option value="thuoc_men" data-i18n="grp_thuoc_men">Thuốc men</option>
+                <option value="thiet_bi_y_te" data-i18n="grp_thiet_bi_y_te">Thiết bị y tế</option>
+                <option value="vat_tu_tieu_hao" data-i18n="grp_vat_tu_tieu_hao">Vật tư tiêu hao</option>
+              </select>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label data-i18n="res_name_req">Tên tài nguyên *</label>
+                <select id="hreq-res-id" class="input"></select>
+              </div>
+              <div class="form-group">
+                <label data-i18n="qty_req">Số lượng *</label>
+                <input id="hreq-qty" type="number" class="input" value="20" min="1" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label data-i18n="urgency_level_req">Mức độ khẩn cấp *</label>
+              <div class="grid-3" id="hreq-urgency-btns">
+                <button type="button" class="btn btn-danger" data-val="khan_cap" data-i18n="st_khan_cap">Khẩn cấp</button>
+                <button type="button" class="btn btn-outline" data-val="cao" data-i18n="st_cao">Cao</button>
+                <button type="button" class="btn btn-outline" data-val="binh_thuong" data-i18n="st_binh_thuong">Bình thường</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label data-i18n="need_desc_req">Mô tả nhu cầu *</label>
+              <input id="hreq-reason" class="input" data-i18n-placeholder="hosp_req_reason_ph" placeholder="VD: Bổ sung thuốc cấp cứu và băng gạc tiếp nhận nạn nhân..." />
+            </div>
+            <button id="btn-hreq-submit" class="btn btn-primary btn-block" data-i18n="btn_send_request">Gửi yêu cầu</button>
+          </div>
+
+          <div>
+            <div class="card">
+              <h3 class="card-title" data-i18n="hosp_incoming_dist_title">Lệnh phân phối chuyển đến</h3>
+              <div id="hosp-distributions-list"></div>
+            </div>
+            <div class="card" style="margin:0;">
+              <h3 class="card-title" data-i18n="sent_requests_title">Phiếu yêu cầu đã gửi</h3>
+              <div id="hosp-requests-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/hospital.js"></script>
+</body>
+</html>

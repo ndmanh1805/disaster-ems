@@ -5,6 +5,156 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Phần mềm Điều phối Các Đội Cấp cứu</title>
   <link rel="stylesheet" href="css/style.css" />
+  <style>
+    .portal-grid {
+      align-items: stretch;
+    }
+    .portal-grid .portal-card {
+      padding: 34px 26px 28px;
+      border-radius: 18px;
+      border: 1.5px solid transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      transition: transform 0.22s ease, box-shadow 0.22s ease;
+    }
+    .portal-grid .portal-card:hover {
+      transform: translateY(-6px);
+    }
+
+    /* Logo tròn nổi hiện đại (bỏ khung chữ nhật) */
+    .portal-grid .portal-num {
+      width: 68px;
+      height: 68px;
+      margin: 0 auto 20px;
+      border-radius: 50%;
+      color: #ffffff;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      border: 3px solid #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.22s ease;
+    }
+    .portal-grid .portal-card:hover .portal-num {
+      transform: scale(1.06);
+    }
+
+    .portal-grid .portal-card h2 {
+      margin: 0 0 8px;
+      font-size: 20px;
+    }
+    .portal-grid .portal-card p {
+      margin: 0 0 18px;
+      color: #334155;
+      line-height: 1.5;
+    }
+
+    /* Chú thích ký hiệu bản đồ Đ - H - T nhỏ gọn */
+    .portal-map-legend {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 7px;
+      margin: -4px 0 20px;
+    }
+    .mini-pin {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mini-pin--team { background: #2570b5; }
+    .mini-pin--hosp { background: #2a7b4c; }
+    .mini-pin--dis  { background: #c0392b; }
+
+    /* Nút bấm đồng màu, tự căn thẳng hàng đáy */
+    .btn-portal {
+      margin-top: auto;
+      width: 100%;
+      max-width: 220px;
+      padding: 11px 18px;
+      border-radius: 10px;
+      font-weight: 600;
+      color: #ffffff;
+      border: none;
+      transition: filter 0.18s ease, transform 0.18s ease;
+    }
+    .btn-portal:hover {
+      filter: brightness(0.92);
+      color: #ffffff;
+    }
+
+    /* 1. Trung tâm điều phối - Xanh Navy */
+    .portal-card--coord {
+      background: linear-gradient(180deg, #dce6f5 0%, #f4f7fc 100%);
+      border-color: #acc2e2;
+      box-shadow: 0 8px 20px rgba(27, 54, 93, 0.08);
+    }
+    .portal-card--coord:hover {
+      box-shadow: 0 14px 28px rgba(27, 54, 93, 0.18);
+    }
+    .portal-card--coord .portal-num {
+      background: linear-gradient(135deg, #102542 0%, #264f85 100%);
+      box-shadow: 0 0 0 7px rgba(27, 54, 93, 0.12), 0 8px 18px rgba(27, 54, 93, 0.25);
+    }
+    .portal-card--coord h2 {
+      color: #163259;
+    }
+    .portal-card--coord .btn-portal {
+      background: linear-gradient(135deg, #163259, #254e82);
+    }
+
+    /* 2. Đội cấp cứu - Xanh dương (khớp ghim Đ) */
+    .portal-card--team {
+      background: linear-gradient(180deg, #d8ecfe 0%, #f2f8ff 100%);
+      border-color: #97c8f7;
+      box-shadow: 0 8px 20px rgba(37, 112, 181, 0.08);
+    }
+    .portal-card--team:hover {
+      box-shadow: 0 14px 28px rgba(37, 112, 181, 0.18);
+    }
+    .portal-card--team .portal-num {
+      background: linear-gradient(135deg, #155696 0%, #2f89e0 100%);
+      box-shadow: 0 0 0 7px rgba(37, 112, 181, 0.14), 0 8px 18px rgba(37, 112, 181, 0.25);
+    }
+    .portal-card--team h2 {
+      color: #165594;
+    }
+    .portal-card--team .btn-portal {
+      background: linear-gradient(135deg, #1b63ab, #2f89e0);
+    }
+
+    /* 3. Bệnh viện / Cơ sở y tế - Xanh lá (khớp ghim H) */
+    .portal-card--hosp {
+      background: linear-gradient(180deg, #d8f3e5 0%, #f2fbf6 100%);
+      border-color: #93d9b5;
+      box-shadow: 0 8px 20px rgba(42, 123, 76, 0.08);
+    }
+    .portal-card--hosp:hover {
+      box-shadow: 0 14px 28px rgba(42, 123, 76, 0.18);
+    }
+    .portal-card--hosp .portal-num {
+      background: linear-gradient(135deg, #19643c 0%, #2f9b5f 100%);
+      box-shadow: 0 0 0 7px rgba(42, 123, 76, 0.14), 0 8px 18px rgba(42, 123, 76, 0.25);
+    }
+    .portal-card--hosp h2 {
+      color: #1a633b;
+    }
+    .portal-card--hosp .btn-portal {
+      background: linear-gradient(135deg, #1e7244, #309c60);
+    }
+  </style>
 </head>
 <body>
   <header class="topbar">
@@ -23,25 +173,30 @@
     <h1 class="portal-title" data-i18n="choose_portal_title">Chọn cổng giao diện làm việc</h1>
 
     <section class="portal-grid">
-      <article class="portal-card">
-        <div class="portal-num">1</div>
+      <article class="portal-card portal-card--coord">
+        <div class="portal-num">ĐH</div>
         <h2 data-i18n="portal_coord_title">Trung tâm điều phối</h2>
         <p data-i18n="portal_coord_desc">Bản đồ, đội cấp cứu, tài nguyên, giám sát</p>
-        <a href="coordinator.html" class="btn btn-primary" data-i18n="enter_portal">Vào giao diện</a>
+        <div class="portal-map-legend" aria-hidden="true">
+          <span class="mini-pin mini-pin--team" data-i18n="pin_team">Đ</span>
+          <span class="mini-pin mini-pin--hosp" data-i18n="pin_hosp">H</span>
+          <span class="mini-pin mini-pin--dis" data-i18n="pin_dis">T</span>
+        </div>
+        <a href="coordinator.html" class="btn btn-portal" data-i18n="enter_portal">Vào giao diện</a>
       </article>
 
-      <article class="portal-card">
-        <div class="portal-num">2</div>
+      <article class="portal-card portal-card--team">
+        <div class="portal-num" data-i18n="pin_team">Đ</div>
         <h2 data-i18n="portal_team_title">Đội cấp cứu</h2>
         <p data-i18n="portal_team_desc">Đăng ký, nhiệm vụ, báo cáo nhanh</p>
-        <a href="team.html" class="btn btn-primary" data-i18n="enter_portal">Vào giao diện</a>
+        <a href="team.html" class="btn btn-portal" data-i18n="enter_portal">Vào giao diện</a>
       </article>
 
-      <article class="portal-card">
-        <div class="portal-num">3</div>
+      <article class="portal-card portal-card--hosp">
+        <div class="portal-num" data-i18n="pin_hosp">H</div>
         <h2 data-i18n="portal_hosp_title">Bệnh viện / Cơ sở y tế</h2>
         <p data-i18n="portal_hosp_desc">Năng lực tiếp nhận, ca chuyển đến</p>
-        <a href="hospital.html" class="btn btn-primary" data-i18n="enter_portal">Vào giao diện</a>
+        <a href="hospital.html" class="btn btn-portal" data-i18n="enter_portal">Vào giao diện</a>
       </article>
     </section>
   </main>

@@ -134,6 +134,27 @@ class TrafficIncidentCreate(BaseModel):
     vi_do: Optional[float] = Field(None, ge=-90, le=90)
 
 
+# ---------- Quy tắc chuyển trạng thái tuần tự cho Nhiệm vụ ----------
+
+MISSION_ALLOWED_TRANSITIONS = {
+    "da_giao": {"da_tiep_nhan", "khong_the_tiep_can"},
+    "da_tiep_nhan": {"dang_di_chuyen", "khong_the_tiep_can"},
+    "dang_di_chuyen": {"dang_tac_nghiep", "khong_the_tiep_can"},
+    "dang_tac_nghiep": {"hoan_thanh", "khong_the_tiep_can"},
+    "hoan_thanh": set(),
+    "khong_the_tiep_can": set(),
+}
+
+MISSION_STATUS_LABELS = {
+    "da_giao": "Đã giao (chưa tiếp nhận)",
+    "da_tiep_nhan": "Đã tiếp nhận",
+    "dang_di_chuyen": "Đang đến",
+    "dang_tac_nghiep": "Đã đến hiện trường",
+    "hoan_thanh": "Hoàn thành",
+    "khong_the_tiep_can": "Không thể tiếp cận",
+}
+
+
 # ---------- UC-08 & UC-09: Loại thảm họa, Khu vực thảm họa & Lớp bản đồ ----------
 
 @router.get("/disaster-types")
@@ -368,51 +389,105 @@ def find_optimal_teams(
     min_nhan_luc: int = Query(0, ge=0),
     thiet_bi: Optional[str] = Query(None),
 ):
-    """UC-10 (MH-11): Gợi ý đội cấp cứu tối ưu theo khoảng cách PostGIS & thời gian đường bộ pgRouting."""
+    """UC-10 (MH-11): Gợi ý đội cấp cứu tối ưu theo PostGIS & pgRouting (có kiểm tra vùng phủ đồ thị + dự phòng thời gian)."""
     ban_kinh_met = ban_kinh_km * 1000.0
+    max_snap_met = 1500.0  # Khoảng cách tối đa (m) tới cạnh giao thông gần nhất
+
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                WITH pg_teams AS (
+                WITH disaster_info AS (
+                    SELECT
+                        kv.id,
+                        COALESCE(
+                            (SELECT MIN(ST_Distance(c.hinh_hoc::geography, kv.tam_tham_hoa::geography))
+                             FROM canh_giao_thong c),
+                            999999
+                        ) AS disaster_snap_met
+                    FROM khu_vuc_tham_hoa kv
+                    WHERE kv.id = %s
+                ),
+                pg_teams AS (
                     SELECT * FROM fn_tim_doi_cap_cuu_toi_uu(%s, %s, %s)
                 ),
                 road_teams AS (
                     SELECT doi_id, thoi_gian_di_chuyen_giay
                     FROM fn_tim_doi_cap_cuu_theo_duong_bo(%s, %s)
-                )
-                SELECT
-                    p.doi_id, p.ma_doi, p.ten_doi, p.pham_vi,
-                    p.tong_nhan_luc, p.khoang_cach_met, p.nam_trong_vung,
-                    r.thoi_gian_di_chuyen_giay,
-                    d.trang_thai,
-                    ST_X(d.vi_tri) AS kinh_do,
-                    ST_Y(d.vi_tri) AS vi_do
-                FROM pg_teams p
-                JOIN doi_cap_cuu d ON d.id = p.doi_id
-                LEFT JOIN road_teams r ON r.doi_id = p.doi_id
-                WHERE p.tong_nhan_luc >= %s
-                  AND (
-                      %s::text IS NULL
-                      OR EXISTS (
-                          SELECT 1 FROM thiet_bi_vat_tu_doi tb
-                          WHERE tb.doi_id = p.doi_id
-                            AND tb.so_luong_kha_dung > 0
-                            AND (
-                                tb.ten_i18n->>'vi' ILIKE %s
-                                OR tb.ten_i18n->>'en' ILIKE %s
-                            )
+                ),
+                enriched AS (
+                    SELECT
+                        p.doi_id, p.ma_doi, p.ten_doi, p.pham_vi,
+                        p.tong_nhan_luc, p.khoang_cach_met, p.nam_trong_vung,
+                        d.trang_thai,
+                        ST_X(d.vi_tri) AS kinh_do,
+                        ST_Y(d.vi_tri) AS vi_do,
+                        r.thoi_gian_di_chuyen_giay AS road_giay,
+                        di.disaster_snap_met,
+                        COALESCE(
+                            (SELECT MIN(ST_Distance(c.hinh_hoc::geography, d.vi_tri::geography))
+                             FROM canh_giao_thong c),
+                            999999
+                        ) AS team_snap_met
+                    FROM pg_teams p
+                    CROSS JOIN disaster_info di
+                    JOIN doi_cap_cuu d ON d.id = p.doi_id
+                    LEFT JOIN road_teams r ON r.doi_id = p.doi_id
+                    WHERE p.tong_nhan_luc >= %s
+                      AND (
+                          %s::text IS NULL
+                          OR EXISTS (
+                              SELECT 1 FROM thiet_bi_vat_tu_doi tb
+                              WHERE tb.doi_id = p.doi_id
+                                AND tb.so_luong_kha_dung > 0
+                                AND (
+                                    tb.ten_i18n->>'vi' ILIKE %s
+                                    OR tb.ten_i18n->>'en' ILIKE %s
+                                )
+                          )
                       )
-                  )
-                ORDER BY COALESCE(r.thoi_gian_di_chuyen_giay, p.khoang_cach_met) ASC, p.tong_nhan_luc DESC;
+                ),
+                ranked AS (
+                    SELECT
+                        doi_id, ma_doi, ten_doi, pham_vi,
+                        tong_nhan_luc, khoang_cach_met, nam_trong_vung,
+                        trang_thai, kinh_do, vi_do,
+                        CASE
+                            WHEN road_giay IS NOT NULL
+                                 AND road_giay > 0
+                                 AND disaster_snap_met <= %s
+                                 AND team_snap_met <= %s
+                                 AND road_giay >= (khoang_cach_met / 20.0)
+                            THEN road_giay
+                            ELSE GREATEST(60.0, ROUND((khoang_cach_met * 1.3 / 8.333)::numeric, 0)::double precision)
+                        END AS thoi_gian_di_chuyen_giay,
+                        NOT (
+                            road_giay IS NOT NULL
+                            AND road_giay > 0
+                            AND disaster_snap_met <= %s
+                            AND team_snap_met <= %s
+                            AND road_giay >= (khoang_cach_met / 20.0)
+                        ) AS la_thoi_gian_uoc_luong
+                    FROM enriched
+                )
+                SELECT *
+                FROM ranked
+                ORDER BY
+                    CASE WHEN trang_thai = 'san_sang' THEN 0 ELSE 1 END ASC,
+                    thoi_gian_di_chuyen_giay ASC,
+                    khoang_cach_met ASC,
+                    tong_nhan_luc DESC;
                 """,
                 (
+                    disaster_id,
                     disaster_id, ban_kinh_met, ma_ky_nang or None,
                     disaster_id, ban_kinh_met,
                     min_nhan_luc,
                     thiet_bi or None,
                     f"%{thiet_bi}%" if thiet_bi else None,
                     f"%{thiet_bi}%" if thiet_bi else None,
+                    max_snap_met, max_snap_met,
+                    max_snap_met, max_snap_met,
                 ),
             )
             return cur.fetchall()
@@ -524,9 +599,35 @@ async def deploy_missions(payload: DeployMissionsCreate):
 
 @router.patch("/missions/{mission_id}/status")
 async def update_mission_status(mission_id: str, payload: MissionStatusUpdate):
-    """UC-10 (MH-12): Đội cấp cứu tiếp nhận lệnh và cập nhật tiến trình nhiệm vụ."""
+    """UC-10 (MH-12): Đội cấp cứu cập nhật tiến trình nhiệm vụ theo đúng trình tự (chặn nhảy cóc)."""
     with get_conn() as conn:
         with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, trang_thai FROM nhiem_vu_dieu_phoi WHERE id = %s FOR UPDATE;",
+                (mission_id,),
+            )
+            current = cur.fetchone()
+            if not current:
+                raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ")
+
+            cur_status = current["trang_thai"]
+            if payload.trang_thai == cur_status:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Nhiệm vụ hiện đang ở trạng thái '{MISSION_STATUS_LABELS.get(cur_status, cur_status)}'.",
+                )
+
+            allowed_next = MISSION_ALLOWED_TRANSITIONS.get(cur_status, set())
+            if payload.trang_thai not in allowed_next:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Không thể chuyển từ '{MISSION_STATUS_LABELS.get(cur_status, cur_status)}' "
+                        f"sang '{MISSION_STATUS_LABELS.get(payload.trang_thai, payload.trang_thai)}'. "
+                        "Vui lòng thực hiện đúng trình tự: Tiếp nhận → Đang đến → Đã đến → Hoàn thành."
+                    ),
+                )
+
             extra_set = []
             if payload.trang_thai == "da_tiep_nhan":
                 extra_set.append("tiep_nhan_luc = COALESCE(tiep_nhan_luc, NOW())")
@@ -546,8 +647,6 @@ async def update_mission_status(mission_id: str, payload: MissionStatusUpdate):
                 (payload.trang_thai, payload.ly_do_tro_ngai, mission_id),
             )
             updated = cur.fetchone()
-            if not updated:
-                raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ")
 
             if payload.trang_thai == "hoan_thanh":
                 cur.execute(
@@ -799,11 +898,58 @@ async def create_connection(payload: ConnectionCreate):
     return created
 
 
+CONNECTION_ALLOWED_TRANSITIONS = {
+    "cho_xac_nhan": {"san_sang_tiep_nhan", "chuyen_huong"},
+    "san_sang_tiep_nhan": {"da_tiep_nhan"},
+    "da_tiep_nhan": set(),
+    "chuyen_huong": set(),
+}
+
+CONNECTION_STATUS_LABELS = {
+    "cho_xac_nhan": "Chờ xác nhận",
+    "san_sang_tiep_nhan": "Sẵn sàng tiếp nhận",
+    "da_tiep_nhan": "Đã tiếp nhận",
+    "chuyen_huong": "Không thể tiếp nhận / Chuyển hướng",
+}
+
+
 @router.patch("/connections/{conn_id}/status")
 async def update_connection_status(conn_id: str, payload: ConnectionStatusUpdate):
-    """UC-11 (MH-14): Bệnh viện xác nhận sẵn sàng tiếp nhận hoặc từ chối/chuyển hướng."""
+    """UC-11 (MH-14): Bệnh viện phản hồi ca chuyển đến theo đúng vòng đời và đẩy thông báo chi tiết về đội."""
     with get_conn() as conn:
         with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT kn.id, kn.ma_ket_noi, kn.doi_id, kn.co_so_y_te_id,
+                       kn.so_nan_nhan, kn.trang_thai_tiep_nhan, cs.ten_co_so
+                FROM ket_noi_cap_cuu kn
+                JOIN co_so_y_te cs ON cs.id = kn.co_so_y_te_id
+                WHERE kn.id = %s
+                FOR UPDATE OF kn;
+                """,
+                (conn_id,),
+            )
+            current = cur.fetchone()
+            if not current:
+                raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu kết nối")
+
+            cur_status = current["trang_thai_tiep_nhan"]
+            if payload.trang_thai_tiep_nhan == cur_status:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Ca chuyển viện hiện đã ở trạng thái '{CONNECTION_STATUS_LABELS.get(cur_status, cur_status)}'.",
+                )
+
+            allowed_next = CONNECTION_ALLOWED_TRANSITIONS.get(cur_status, set())
+            if payload.trang_thai_tiep_nhan not in allowed_next:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Không thể chuyển từ '{CONNECTION_STATUS_LABELS.get(cur_status, cur_status)}' "
+                        f"sang '{CONNECTION_STATUS_LABELS.get(payload.trang_thai_tiep_nhan, payload.trang_thai_tiep_nhan)}'."
+                    ),
+                )
+
             cur.execute(
                 """
                 UPDATE ket_noi_cap_cuu
@@ -816,12 +962,19 @@ async def update_connection_status(conn_id: str, payload: ConnectionStatusUpdate
                 (payload.trang_thai_tiep_nhan, payload.ghi_chu_benh_vien, conn_id),
             )
             updated = cur.fetchone()
-            if not updated:
-                raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu kết nối")
 
     await ws_manager.broadcast(
         "connection_updated",
-        {"id": str(conn_id), "trang_thai": payload.trang_thai_tiep_nhan},
+        {
+            "id": str(conn_id),
+            "ma_ket_noi": updated["ma_ket_noi"],
+            "doi_id": str(updated["doi_id"]),
+            "co_so_y_te_id": str(updated["co_so_y_te_id"]),
+            "ten_co_so": current["ten_co_so"],
+            "so_nan_nhan": current["so_nan_nhan"],
+            "trang_thai": payload.trang_thai_tiep_nhan,
+            "ghi_chu_benh_vien": updated["ghi_chu_benh_vien"],
+        },
     )
     return updated
 
@@ -911,25 +1064,74 @@ def find_optimal_route(
     to_lon: float = Query(..., ge=-180, le=180),
     to_lat: float = Query(..., ge=-90, le=90),
 ):
-    """Tìm đường đi ngắn nhất theo thời gian thực tế bằng pgRouting (né đoạn bị chia cắt)."""
+    """Tìm đường đi ngắn nhất bằng pgRouting; tự chuyển sang tuyến ước lượng nếu điểm nằm ngoài vùng phủ đồ thị."""
+    max_snap_met = 1500.0
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT * FROM fn_tim_duong_di_toi_uu(
-                    ST_SetSRID(ST_MakePoint(%s, %s), 4326),
-                    ST_SetSRID(ST_MakePoint(%s, %s), 4326)
-                );
+                SELECT
+                    ROUND(ST_Distance(
+                        ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+                        ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography
+                    )::numeric, 2)::double precision AS direct_dist_met,
+                    COALESCE(
+                        (SELECT MIN(ST_Distance(c.hinh_hoc::geography, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography))
+                         FROM canh_giao_thong c),
+                        999999
+                    ) AS from_snap_met,
+                    COALESCE(
+                        (SELECT MIN(ST_Distance(c.hinh_hoc::geography, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography))
+                         FROM canh_giao_thong c),
+                        999999
+                    ) AS to_snap_met;
                 """,
-                (from_lon, from_lat, to_lon, to_lat),
+                (from_lon, from_lat, to_lon, to_lat, from_lon, from_lat, to_lon, to_lat),
             )
-            route = cur.fetchone()
-            if not route:
-                raise HTTPException(
-                    status_code=404,
-                    detail="Không tìm thấy tuyến đường khả dụng (các đoạn nối có thể đang bị chia cắt)",
+            meta = cur.fetchone()
+            direct_dist = float(meta["direct_dist_met"] or 0.0)
+            in_graph = (
+                float(meta["from_snap_met"]) <= max_snap_met
+                and float(meta["to_snap_met"]) <= max_snap_met
+            )
+
+            if in_graph:
+                cur.execute(
+                    """
+                    SELECT * FROM fn_tim_duong_di_toi_uu(
+                        ST_SetSRID(ST_MakePoint(%s, %s), 4326),
+                        ST_SetSRID(ST_MakePoint(%s, %s), 4326)
+                    );
+                    """,
+                    (from_lon, from_lat, to_lon, to_lat),
                 )
-            return route
+                route = cur.fetchone()
+                if (
+                    route
+                    and route.get("tuyen_duong_geojson")
+                    and (route.get("thoi_gian_du_kien_giay") or 0) > 0
+                    and (route.get("quang_duong_met") or 0) >= direct_dist * 0.7
+                ):
+                    res = dict(route)
+                    road_dist = float(res["quang_duong_met"])
+                    road_sec = float(res["thoi_gian_du_kien_giay"])
+                    if road_sec < road_dist / 16.7:
+                        res["thoi_gian_du_kien_giay"] = max(60.0, round(road_dist / 8.333))
+                    res["la_tuyen_uoc_luong"] = False
+                    return res
+
+            # Fallback khi điểm nằm ngoài mạng đường đã nạp hoặc không có đường nối
+            est_dist = round(direct_dist * 1.3, 1)
+            est_sec = max(60.0, round(est_dist / 8.333))
+            return {
+                "quang_duong_met": est_dist,
+                "thoi_gian_du_kien_giay": est_sec,
+                "tuyen_duong_geojson": {
+                    "type": "LineString",
+                    "coordinates": [[from_lon, from_lat], [to_lon, to_lat]],
+                },
+                "la_tuyen_uoc_luong": True,
+            }
 
 
 @router.get("/roads")

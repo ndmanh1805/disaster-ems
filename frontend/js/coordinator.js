@@ -3,7 +3,7 @@ let currentView = "map";
 
 // Maps & LayerGroups
 let opsMap, opsLayers = {};
-let dispatchMap, dispatchLayer;
+let dispatchMap, dispatchLayer, dispatchRouteLayer;
 let teamDetailMap;
 let invMap, invLayer;
 let distMap, distLayer;
@@ -197,6 +197,7 @@ async function initDispatchView() {
   if (!dispatchMap) {
     dispatchMap = createBaseMap("dispatch-map");
     dispatchLayer = L.layerGroup().addTo(dispatchMap);
+    dispatchRouteLayer = L.layerGroup().addTo(dispatchMap);
   }
   if (!cacheDisasters.length) cacheDisasters = await apiFetch("/disasters");
   if (!cacheSkills.length) cacheSkills = await apiFetch("/skills");
@@ -235,6 +236,7 @@ async function runFindOptimalTeams() {
   const list = await apiFetch(`/disasters/${disId}/optimal-teams?${qs.toString()}`);
 
   dispatchLayer.clearLayers();
+  if (dispatchRouteLayer) dispatchRouteLayer.clearLayers();
   if (dis) {
     if (dis.vung_anh_huong_geojson) {
       L.geoJSON(dis.vung_anh_huong_geojson, { style: { color: "#c0392b", fillOpacity: 0.2 } }).addTo(dispatchLayer);
@@ -251,7 +253,9 @@ async function runFindOptimalTeams() {
 
   tbody.innerHTML = list
     .map((tm, idx) => {
-      const roadMin = tm.thoi_gian_di_chuyen_giay ? `${Math.round(tm.thoi_gian_di_chuyen_giay / 60)} ${t("minutes")}` : "—";
+      const roadMin = tm.thoi_gian_di_chuyen_giay
+        ? `${tm.la_thoi_gian_uoc_luong ? "~" : ""}${Math.round(tm.thoi_gian_di_chuyen_giay / 60)} ${t("minutes")}`
+        : "—";
       const mk = L.marker([tm.vi_do, tm.kinh_do], { icon: makeCircleIcon(String(idx + 1), "#2570b5") })
         .bindPopup(`<strong>${tm.ten_doi}</strong><br/>${formatMeters(tm.khoang_cach_met)}`)
         .addTo(dispatchLayer);
@@ -279,8 +283,17 @@ async function runFindOptimalTeams() {
 async function drawRoutePreview(fromLon, fromLat, toLon, toLat) {
   try {
     const r = await apiFetch(`/routing/route?from_lon=${fromLon}&from_lat=${fromLat}&to_lon=${toLon}&to_lat=${toLat}`);
+    if (dispatchRouteLayer) dispatchRouteLayer.clearLayers();
     if (r.tuyen_duong_geojson) {
-      L.geoJSON(r.tuyen_duong_geojson, { style: { color: "#2570b5", weight: 5, dashArray: "6 4" } }).addTo(dispatchLayer);
+      const isEst = Boolean(r.la_tuyen_uoc_luong);
+      const routeGeo = L.geoJSON(r.tuyen_duong_geojson, {
+        style: isEst
+          ? { color: "#d97706", weight: 4, dashArray: "8 6" }
+          : { color: "#2570b5", weight: 5 },
+      }).addTo(dispatchRouteLayer);
+      if (routeGeo.getBounds().isValid()) {
+        dispatchMap.fitBounds(routeGeo.getBounds(), { padding: [30, 30] });
+      }
       showToast(
         t("optimal_route_toast", {
           km: (r.quang_duong_met / 1000).toFixed(1),
@@ -950,7 +963,16 @@ async function syncAiData() {
     btn.textContent = t("ai_sync_btn");
   }
 }
-
+function renderSimpleMarkdown(text) {
+  const escaped = (text || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return escaped
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|\s)\*(?!\s)([^*\n]+?)\*(?=\s|[.,:;!?]|$)/g, "$1<em>$2</em>")
+    .replace(/^\s*[\*\-]\s+/gm, "• ");
+}
 async function askAiQuestion() {
   const q = document.getElementById("ai-question").value.trim();
   if (!q) return showToast(t("ai_err_empty_q"), "error");
@@ -981,7 +1003,7 @@ async function askAiQuestion() {
         top_k: 6,
       }),
     });
-    ansEl.textContent = res.answer || "";
+    ansEl.innerHTML = renderSimpleMarkdown(res.answer || "");
     const sources = res.sources || [];
     srcEl.innerHTML = sources.length
       ? sources

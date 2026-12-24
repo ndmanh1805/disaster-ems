@@ -248,28 +248,86 @@ async function selectIncomingCase(connId) {
 
 function renderIncomingDetail(c) {
   selectedConnId = c.id;
-  const existingGuide = document.getElementById("conn-hosp-guide")?.value;
-  const guideVal = existingGuide !== undefined ? existingGuide : (c.ghi_chu_benh_vien || t("hosp_guide_default"));
+  const st = c.trang_thai_tiep_nhan;
+  const isEn = typeof getLang === "function" && getLang() === "en";
+
+  const guideInput = document.getElementById("conn-hosp-guide");
+  const keepDraft = guideInput && guideInput.dataset.connId === c.id;
+  const guideVal = keepDraft ? guideInput.value : (c.ghi_chu_benh_vien || t("hosp_guide_default"));
+
+  let actionSection = "";
+
+  if (st === "cho_xac_nhan") {
+    // Mới gửi đến -> chỉ hiện 2 nút quyết định: Sẵn sàng hoặc Không thể tiếp nhận
+    actionSection = `
+      <div class="form-group mt-12">
+        <label>${t("hosp_guide_lbl")}</label>
+        <input id="conn-hosp-guide" data-conn-id="${c.id}" class="input" value="${guideVal.replace(/"/g, "&quot;")}" />
+      </div>
+      <div class="flex-gap">
+        <button class="btn btn-success btn-block" onclick="respondConnection('${c.id}', 'san_sang_tiep_nhan', ${c.so_nan_nhan})">${t("btn_ready_receive")}</button>
+        <button class="btn btn-danger btn-block" onclick="respondConnection('${c.id}', 'chuyen_huong', 0)">${t("btn_cannot_receive")}</button>
+      </div>
+    `;
+  } else if (st === "san_sang_tiep_nhan") {
+    // Đã xác nhận sẵn sàng -> ẩn 2 nút Sẵn sàng / Không thể tiếp nhận, chỉ còn nút Xác nhận đã tiếp nhận nạn nhân
+    actionSection = `
+      <div class="mt-12 mb-12" style="padding:10px 12px; border-radius:10px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e40af; font-size:13px;">
+        ✓ ${isEn
+          ? "Confirmed ready to receive. Waiting for the emergency team to arrive with victims."
+          : "Đã báo <strong>Sẵn sàng tiếp nhận</strong> về đội cấp cứu. Bấm nút bên dưới khi nạn nhân đã vào viện."}
+      </div>
+      <div class="form-group">
+        <label>${t("hosp_guide_lbl")}</label>
+        <input id="conn-hosp-guide" data-conn-id="${c.id}" class="input" value="${guideVal.replace(/"/g, "&quot;")}" />
+      </div>
+      <button class="btn btn-primary btn-block" onclick="respondConnection('${c.id}', 'da_tiep_nhan', ${c.so_nan_nhan})">${t("btn_confirm_admitted")}</button>
+    `;
+  } else if (st === "da_tiep_nhan") {
+    // Đã tiếp nhận nạn nhân -> đóng toàn bộ nút thao tác, hiển thị số giường cấp cứu trống còn lại
+    const freeBeds = activeHospital ? activeHospital.giuong_trong : 0;
+    const totalBeds = activeHospital ? activeHospital.tong_giuong_cap_cuu : 0;
+    actionSection = `
+      <div class="mt-12" style="padding:14px 16px; border-radius:12px; background:#ecfdf5; border:1.5px solid #86efac; color:#166534;">
+        <div style="font-weight:700; font-size:15px; margin-bottom:4px;">
+          ✓ ${isEn ? `Admitted ${c.so_nan_nhan} victim(s) successfully` : `Đã xác nhận tiếp nhận ${c.so_nan_nhan} nạn nhân`}
+        </div>
+        <div style="font-size:14px; font-weight:600; margin-bottom:4px;">
+          ${isEn
+            ? `Remaining available emergency beds: ${freeBeds} / ${totalBeds}`
+            : `Số giường cấp cứu trống hiện còn: ${freeBeds} / ${totalBeds} giường`}
+        </div>
+        ${c.ghi_chu_benh_vien ? `<div style="font-size:13px; color:#15803d;">${t("guide_lbl")}: ${c.ghi_chu_benh_vien}</div>` : ""}
+      </div>
+    `;
+  } else if (st === "chuyen_huong") {
+    // Đã từ chối / chuyển hướng -> đóng toàn bộ nút và báo đã gửi thông báo về đội
+    actionSection = `
+      <div class="mt-12" style="padding:14px 16px; border-radius:12px; background:#fef2f2; border:1.5px solid #fca5a5; color:#991b1b;">
+        <div style="font-weight:700; font-size:15px; margin-bottom:4px;">
+          ✕ ${isEn ? "Transfer rejected / redirected" : "Đã từ chối tiếp nhận (chuyển hướng)"}
+        </div>
+        <div style="font-size:13px; margin-bottom:4px;">
+          ${isEn
+            ? `Notification has been sent back to ${c.ten_doi} to choose another medical facility.`
+            : `Đã gửi thông báo về <strong>${c.ten_doi}</strong> để đội chủ động điều chuyển sang cơ sở y tế khác.`}
+        </div>
+        ${c.ghi_chu_benh_vien ? `<div style="font-size:13px;"><strong>${isEn ? "Reason" : "Lý do"}:</strong> ${c.ghi_chu_benh_vien}</div>` : ""}
+      </div>
+    `;
+  }
 
   const box = document.getElementById("incoming-detail-card");
   box.innerHTML = `
     <div class="flex-between mb-12">
       <h3 class="card-title" style="margin:0;">${c.ma_ket_noi} · ${t("incoming_detail_title")}</h3>
-      ${statusBadge(c.trang_thai_tiep_nhan)}
+      ${statusBadge(st)}
     </div>
     <p><strong>${t("col_sender_team")}:</strong> ${c.ten_doi} (${c.ma_doi})</p>
     <p><strong>${t("col_victims")}:</strong> ${c.so_nan_nhan} · <strong>${t("col_priority")}:</strong> ${t("st_" + c.muc_do_khan_cap)}</p>
     <p><strong>${t("preliminary_cond")}:</strong> ${c.tinh_trang_so_bo || "—"}</p>
     <p><strong>${t("prep_req_lbl")}:</strong> ${c.yeu_cau_chuan_bi || "—"}</p>
-    <div class="form-group mt-12">
-      <label>${t("hosp_guide_lbl")}</label>
-      <input id="conn-hosp-guide" class="input" value="${guideVal.replace(/"/g, "&quot;")}" />
-    </div>
-    <div class="flex-gap">
-      <button class="btn btn-success btn-block" onclick="respondConnection('${c.id}', 'san_sang_tiep_nhan', ${c.so_nan_nhan})">${t("btn_ready_receive")}</button>
-      <button class="btn btn-danger btn-block" onclick="respondConnection('${c.id}', 'chuyen_huong', 0)">${t("btn_cannot_receive")}</button>
-      ${c.trang_thai_tiep_nhan === "san_sang_tiep_nhan" ? `<button class="btn btn-primary btn-block" onclick="respondConnection('${c.id}', 'da_tiep_nhan', ${c.so_nan_nhan})">${t("btn_confirm_admitted")}</button>` : ""}
-    </div>
+    ${actionSection}
   `;
 
   incomingLayer.clearLayers();
@@ -282,11 +340,26 @@ function renderIncomingDetail(c) {
 }
 
 async function respondConnection(connId, status, victimsCount) {
-  const guide = document.getElementById("conn-hosp-guide")?.value.trim() || null;
+  const isEn = typeof getLang === "function" && getLang() === "en";
+  let guide = document.getElementById("conn-hosp-guide")?.value.trim() || "";
+
+  // Nếu từ chối tiếp nhận mà ô nhập vẫn đang giữ câu hướng dẫn mặc định thì hỏi lý do từ chối rõ ràng
+  if (status === "chuyen_huong" && (!guide || guide === t("hosp_guide_default"))) {
+    const defaultReason = isEn
+      ? "Facility is currently overloaded / cannot admit"
+      : "Cơ sở hiện quá tải / không đủ điều kiện tiếp nhận";
+    const reason = prompt(
+      isEn ? "Enter reason for rejection to notify the emergency team:" : "Nhập lý do không thể tiếp nhận để báo ngay về đội cấp cứu:",
+      defaultReason
+    );
+    if (reason === null) return; // Người dùng bấm Hủy
+    guide = reason.trim() || defaultReason;
+  }
+
   try {
     await apiFetch(`/connections/${connId}/status`, {
       method: "PATCH",
-      body: JSON.stringify({ trang_thai_tiep_nhan: status, ghi_chu_benh_vien: guide }),
+      body: JSON.stringify({ trang_thai_tiep_nhan: status, ghi_chu_benh_vien: guide || null }),
     });
 
     if (status === "da_tiep_nhan" && activeHospital && victimsCount > 0) {

@@ -111,7 +111,78 @@ async function loadMissionsTab() {
   }
 
   const m = missions[0];
+  const st = m.trang_thai;
+  const isEn = typeof getLang === "function" && getLang() === "en";
   const directiveLbl = t("mission_instruction_lbl").replace(" *", "");
+
+  // Xây dựng khu vực nút thao tác theo đúng trình tự trạng thái
+  let actionHtml = "";
+
+  if (st === "da_giao") {
+    // Bước 1: Chưa tiếp nhận -> chỉ hiện nút Tiếp nhận, ẩn toàn bộ nút phía sau
+    actionHtml = `
+      <div class="mb-12" style="padding:10px 12px; border-radius:10px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e40af; font-size:13px;">
+        ${isEn
+          ? "Please accept the mission first to unlock deployment progress actions."
+          : "Vui lòng bấm <strong>Tiếp nhận nhiệm vụ</strong> trước khi cập nhật các bước triển khai tiếp theo."}
+      </div>
+      <button class="btn btn-success btn-block" onclick="updateMissionStep('${m.id}', 'da_tiep_nhan')">${t("btn_accept_mission")}</button>
+    `;
+  } else if (st === "hoan_thanh") {
+    // Bước cuối: Đã hoàn thành -> ẩn hoàn toàn 3 nút tiến trình, hiện thông báo hoàn thành rõ ràng
+    const doneTime = m.hoan_thanh_luc ? formatDateTime(m.hoan_thanh_luc) : formatDateTime(m.cap_nhat_luc);
+    actionHtml = `
+      <div class="mb-12" style="padding:14px 16px; border-radius:12px; background:#ecfdf5; border:1.5px solid #86efac; color:#166534;">
+        <div style="font-weight:700; font-size:15px; margin-bottom:4px;">
+          ✓ ${isEn ? "Mission Completed" : "Nhiệm vụ đã hoàn thành"}
+        </div>
+        <div style="font-size:13px;">
+          ${isEn
+            ? `Completed at ${doneTime}. This team is now ready for new assignments.`
+            : `Hoàn tất lúc ${doneTime}. Đội đã chuyển về trạng thái sẵn sàng nhận nhiệm vụ mới.`}
+        </div>
+      </div>
+      <button class="btn btn-outline btn-block" onclick="openConnectSubview('${m.id}')">${t("btn_connect_hosp_supp")}</button>
+    `;
+  } else if (st === "khong_the_tiep_can") {
+    actionHtml = `
+      <div class="mb-12" style="padding:14px 16px; border-radius:12px; background:#fef2f2; border:1.5px solid #fca5a5; color:#991b1b;">
+        <div style="font-weight:700; font-size:15px; margin-bottom:4px;">
+          ${isEn ? "Mission closed: Area inaccessible" : "Nhiệm vụ đã đóng: Không thể tiếp cận hiện trường"}
+        </div>
+        ${m.ly_do_tro_ngai ? `<div style="font-size:13px;">${m.ly_do_tro_ngai}</div>` : ""}
+      </div>
+    `;
+  } else {
+    // Đang triển khai (da_tiep_nhan -> dang_di_chuyen -> dang_tac_nghiep)
+    // Chỉ bật đúng 1 nút của bước kế tiếp; bước đã xong có dấu ✓ và bị khóa; bước chưa tới bị làm mờ & khóa
+    const stepOrder = { da_tiep_nhan: 1, dang_di_chuyen: 2, dang_tac_nghiep: 3 };
+    const curRank = stepOrder[st] || 1;
+
+    const renderStepBtn = (stepNum, targetStatus, label, activeClass) => {
+      const isDone = curRank >= stepNum;
+      const isNext = curRank + 1 === stepNum;
+
+      if (isDone) {
+        return `<button type="button" class="btn btn-outline" disabled style="background:#e8f5ee; color:#1e7244; border-color:#93d9b5; opacity:0.95; cursor:default; font-weight:600;">✓ ${label}</button>`;
+      }
+      if (isNext) {
+        return `<button type="button" class="btn ${activeClass}" onclick="updateMissionStep('${m.id}', '${targetStatus}')">${label}</button>`;
+      }
+      return `<button type="button" class="btn btn-outline" disabled style="opacity:0.42; cursor:not-allowed;">${label}</button>`;
+    };
+
+    actionHtml = `
+      <label style="font-size:13px; font-weight:600; color:var(--muted);">${t("mission_progress_lbl")}</label>
+      <div class="grid-3 mt-12 mb-12">
+        ${renderStepBtn(2, "dang_di_chuyen", t("btn_en_route"), "btn-primary")}
+        ${renderStepBtn(3, "dang_tac_nghiep", t("btn_on_site"), "btn-primary")}
+        ${renderStepBtn(4, "hoan_thanh", t("btn_complete"), "btn-success")}
+      </div>
+      <button class="btn btn-primary btn-block" onclick="openConnectSubview('${m.id}')">${t("btn_connect_hosp_supp")}</button>
+    `;
+  }
+
   box.innerHTML = `
     <div class="card">
       <div class="flex-between mb-12">
@@ -123,16 +194,7 @@ async function loadMissionsTab() {
 
       <div id="mission-map" class="map-box sm mb-12"></div>
 
-      ${m.trang_thai === "da_giao" ? `<button class="btn btn-success btn-block mb-12" onclick="updateMissionStep('${m.id}', 'da_tiep_nhan')">${t("btn_accept_mission")}</button>` : ""}
-
-      <label style="font-size:13px; font-weight:600; color:var(--muted);">${t("mission_progress_lbl")}</label>
-      <div class="grid-3 mt-12 mb-12">
-        <button class="btn ${m.trang_thai === "dang_di_chuyen" ? "btn-primary" : "btn-outline"}" onclick="updateMissionStep('${m.id}', 'dang_di_chuyen')">${t("btn_en_route")}</button>
-        <button class="btn ${m.trang_thai === "dang_tac_nghiep" ? "btn-primary" : "btn-outline"}" onclick="updateMissionStep('${m.id}', 'dang_tac_nghiep')">${t("btn_on_site")}</button>
-        <button class="btn ${m.trang_thai === "hoan_thanh" ? "btn-success" : "btn-outline"}" onclick="updateMissionStep('${m.id}', 'hoan_thanh')">${t("btn_complete")}</button>
-      </div>
-
-      <button class="btn btn-primary btn-block" onclick="openConnectSubview('${m.id}')">${t("btn_connect_hosp_supp")}</button>
+      ${actionHtml}
     </div>
   `;
 
@@ -254,23 +316,116 @@ async function sendHospitalConnection() {
 
 async function loadTeamConnections() {
   if (!activeTeam) return;
+  const isEn = typeof getLang === "function" && getLang() === "en";
   const rows = await apiFetch(`/connections?doi_id=${activeTeam.id}`);
   const box = document.getElementById("team-connections-history");
   box.innerHTML = rows.length
     ? rows
-        .map(
-          (c) => `
-        <div class="card" style="padding:10px 12px; margin-bottom:8px; background:#f8fbff;">
-          <div class="flex-between">
-            <strong>${c.ma_ket_noi} · ${c.ten_co_so}</strong>
-            ${statusBadge(c.trang_thai_tiep_nhan)}
-          </div>
-          <div class="text-muted">${t("col_victims")}: ${c.so_nan_nhan} · ${t("sent_at_lbl")} ${formatTime(c.tao_luc)}</div>
-          ${c.ghi_chu_benh_vien ? `<div style="margin-top:4px; color:var(--success); font-weight:600;">${t("guide_lbl")}: ${c.ghi_chu_benh_vien}</div>` : ""}
-        </div>`
-        )
+        .map((c) => {
+          const isRejected = c.trang_thai_tiep_nhan === "chuyen_huong";
+          const cardStyle = isRejected
+            ? "padding:12px; margin-bottom:10px; border:1.5px solid #fca5a5; background:#fef2f2;"
+            : "padding:10px 12px; margin-bottom:8px; background:#f8fbff;";
+
+          let noteHtml = "";
+          if (isRejected) {
+            noteHtml = `
+              <div style="margin-top:6px; color:#b91c1c; font-weight:600; font-size:13px;">
+                ⚠ ${isEn
+                  ? "Hospital cannot receive this case — Please choose another facility!"
+                  : "Bệnh viện không thể tiếp nhận — Vui lòng chọn cơ sở y tế khác để chuyển nạn nhân!"}
+              </div>
+              ${c.ghi_chu_benh_vien ? `<div style="margin-top:3px; color:#991b1b; font-size:13px;"><strong>${isEn ? "Reason" : "Lý do"}:</strong> ${c.ghi_chu_benh_vien}</div>` : ""}
+              <button type="button" class="btn btn-danger btn-sm mt-12" onclick="retryOtherHospital('${c.co_so_y_te_id}', ${c.so_nan_nhan})">
+                ${isEn ? "Choose another hospital" : "Chọn bệnh viện khác ngay"}
+              </button>
+            `;
+          } else if (c.ghi_chu_benh_vien) {
+            noteHtml = `<div style="margin-top:4px; color:var(--success); font-weight:600;">${t("guide_lbl")}: ${c.ghi_chu_benh_vien}</div>`;
+          }
+
+          return `
+            <div class="card" style="${cardStyle}">
+              <div class="flex-between">
+                <strong>${c.ma_ket_noi} · ${c.ten_co_so}</strong>
+                ${statusBadge(c.trang_thai_tiep_nhan)}
+              </div>
+              <div class="text-muted">${t("col_victims")}: ${c.so_nan_nhan} · ${t("sent_at_lbl")} ${formatTime(c.tao_luc)}</div>
+              ${noteHtml}
+            </div>`;
+        })
         .join("")
     : `<p class="text-muted">${t("no_connections_yet")}</p>`;
+}
+
+async function retryOtherHospital(rejectedHospId, victims) {
+  if (!activeTeam) return;
+  const isEn = typeof getLang === "function" && getLang() === "en";
+  document.getElementById("conn-victims").value = victims || 1;
+  document.getElementById("conn-only-avail").checked = true;
+
+  const list = await apiFetch(
+    `/hospitals/nearby?kinh_do=${activeTeam.kinh_do}&vi_do=${activeTeam.vi_do}&so_nan_nhan=${victims || 1}&only_available=true`
+  );
+  const alt = list.find((h) => h.co_so_id !== rejectedHospId);
+  selectedHospitalId = alt ? alt.co_so_id : null;
+
+  await loadNearbyHospitals();
+  document.getElementById("nearby-hospitals-list")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  showToast(
+    isEn
+      ? "Switched to another available hospital. Review and click Send Connection."
+      : "Đã chọn gợi ý bệnh viện khả dụng khác. Kiểm tra lại và bấm Gửi kết nối.",
+    "info"
+  );
+}
+
+function showTeamConnectionAlert(d) {
+  const isEn = typeof getLang === "function" && getLang() === "en";
+  let banner = document.getElementById("team-ws-reject-banner");
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "team-ws-reject-banner";
+    banner.style.cssText =
+      "position:fixed; top:64px; left:50%; transform:translateX(-50%); z-index:2000; width:min(560px, 94vw); " +
+      "background:#fef2f2; border:2px solid #dc2626; color:#991b1b; border-radius:12px; padding:14px 16px; " +
+      "box-shadow:0 12px 28px rgba(185,28,28,0.22);";
+    document.body.appendChild(banner);
+  }
+  const hospName = d.ten_co_so || (isEn ? "Medical facility" : "Cơ sở y tế");
+  const code = d.ma_ket_noi ? ` (${d.ma_ket_noi})` : "";
+  const reason = d.ghi_chu_benh_vien
+    ? `<div style="font-size:13px; margin-top:4px;"><strong>${isEn ? "Reason" : "Lý do"}:</strong> ${d.ghi_chu_benh_vien}</div>`
+    : "";
+
+  banner.innerHTML = `
+    <div class="flex-between" style="align-items:flex-start; gap:10px;">
+      <div>
+        <div style="font-weight:700; font-size:14px;">
+          ⚠ ${isEn
+            ? `${hospName} REJECTED transfer${code}`
+            : `${hospName} KHÔNG THỂ TIẾP NHẬN ca chuyển viện${code}`}
+        </div>
+        ${reason}
+        <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-danger btn-sm" id="btn-ws-banner-choose">
+            ${isEn ? "Choose another hospital now" : "Chọn bệnh viện khác ngay"}
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-ws-banner-close">
+            ${isEn ? "Dismiss" : "Đóng"}
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("btn-ws-banner-close").onclick = () => banner.remove();
+  document.getElementById("btn-ws-banner-choose").onclick = async () => {
+    banner.remove();
+    switchTeamTab("missions");
+    await openConnectSubview(activeMissionForConn);
+    await retryOtherHospital(d.co_so_y_te_id, d.so_nan_nhan || 1);
+  };
 }
 
 async function sendSupportCoordination() {
@@ -970,7 +1125,49 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   // WebSocket thời gian thực
+  // WebSocket thời gian thực
   connectWS((msg) => {
+    const isEn = typeof getLang === "function" && getLang() === "en";
+    const d = msg.data || msg.payload || msg;
+
+    if (msg.event === "connection_updated") {
+      const isForThisTeam = !d.doi_id || (activeTeam && d.doi_id === activeTeam.id);
+      if (isForThisTeam) {
+        const hospName = d.ten_co_so || (isEn ? "Hospital" : "Bệnh viện");
+        const code = d.ma_ket_noi || "";
+        if (d.trang_thai === "chuyen_huong") {
+          showToast(
+            isEn
+              ? `⚠ ${hospName} CANNOT receive ${code}! Please select another hospital.`
+              : `⚠ ${hospName} KHÔNG THỂ TIẾP NHẬN ca ${code}! Vui lòng chọn bệnh viện khác.`,
+            "error"
+          );
+          showTeamConnectionAlert(d);
+        } else if (d.trang_thai === "san_sang_tiep_nhan") {
+          showToast(
+            isEn
+              ? `✓ ${hospName} is READY to receive ${code}.`
+              : `✓ ${hospName} đã SẴN SÀNG tiếp nhận ca ${code}.`,
+            "success"
+          );
+        } else if (d.trang_thai === "da_tiep_nhan") {
+          showToast(
+            isEn
+              ? `✓ ${hospName} confirmed admission for ${code}.`
+              : `✓ ${hospName} đã xác nhận tiếp nhận nạn nhân (${code}).`,
+            "success"
+          );
+        } else {
+          showToast(wsLabel(msg.event), "info");
+        }
+      }
+      if (activeTab === "missions" && !document.getElementById("connect-subview").classList.contains("hidden")) {
+        loadTeamConnections();
+        loadNearbyHospitals();
+      }
+      return;
+    }
+
     showToast(wsLabel(msg.event), "info");
     if (activeTab === "missions" && document.getElementById("connect-subview").classList.contains("hidden")) {
       loadMissionsTab();

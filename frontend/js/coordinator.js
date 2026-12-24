@@ -836,7 +836,7 @@ async function loadDashboardView() {
     d: s.so_doi_trien_khai_trong_nuoc ?? 0,
     i: s.so_doi_trien_khai_ngoai_nuoc ?? 0,
   });
-  document.getElementById("kpi-rescued").textContent = `${s.tong_nguoi_da_so_cuu ?? 0} / ${s.tong_ca_chuyen_vien ?? 0}`;
+  document.getElementById("kpi-rescued").textContent = `${s.tong_nguoi_duoc_so_cuu ?? s.tong_nguoi_da_so_cuu ?? 0} / ${s.tong_ca_chuyen_vien ?? 0}`;
   document.getElementById("kpi-requests").textContent = s.so_yeu_cau_tai_nguyen_cho ?? 0;
 
   document.getElementById("latest-reports-feed").innerHTML = (dash.latest_reports || []).length
@@ -890,31 +890,82 @@ function getReportFilterQuery() {
   return qs.toString();
 }
 
+let cacheReports = [];
+
 async function loadReportsTable() {
   const rows = await apiFetch(`/reports?${getReportFilterQuery()}`);
+  cacheReports = rows;
+  const isEn = typeof getLang === "function" && getLang() === "en";
+
   document.getElementById("reports-table-body").innerHTML = rows.length
     ? rows
-        .map(
-          (r) => `
-        <tr>
-          <td>${formatDateTime(r.thoi_gian_gui)}</td>
-          <td><strong>${r.ten_doi}</strong></td>
-          <td>${ti18n(r.mau_ten_i18n)}</td>
-          <td>${r.ten_khu_vuc || "—"}</td>
-          <td>${r.so_nguoi_so_cuu} / ${r.so_ca_chuyen_vien}</td>
-          <td>${statusBadge(r.trang_thai_xu_ly)}</td>
-          <td>
-            <button class="btn btn-ghost btn-sm" onclick="viewReportDetail('${r.ma_bao_cao}', '${(r.ghi_chu || "").replace(/'/g, "")}')">${t("view")}</button>
-            <button class="btn btn-outline btn-sm" onclick="clarifyReport('${r.id}')">${t("btn_clarify")}</button>
-          </td>
-        </tr>`
-        )
+        .map((r) => {
+          const st = r.trang_thai_xu_ly;
+          const teamReply = r.noi_dung_chi_tiet && r.noi_dung_chi_tiet.phan_hoi_doi;
+          const replyBadge =
+            teamReply && st === "moi_tiep_nhan"
+              ? `<div style="margin-top:4px;"><span class="badge badge-blue">${isEn ? "Clarification replied" : "Đã phản hồi làm rõ"}</span></div>`
+              : "";
+
+          let actionBtns = `<button class="btn btn-ghost btn-sm" onclick="viewReportDetail('${r.id}')">${t("view")}</button>`;
+          if (st !== "da_xem") {
+            actionBtns += ` <button class="btn btn-success btn-sm" onclick="markReportReviewed('${r.id}')">${isEn ? "Reviewed" : "Đã xem"}</button>`;
+          }
+          if (st === "moi_tiep_nhan") {
+            actionBtns += ` <button class="btn btn-outline btn-sm" onclick="clarifyReport('${r.id}')">${t("btn_clarify")}</button>`;
+          } else if (st === "da_xem") {
+            actionBtns += ` <span style="font-size:12px; color:#15803d; font-weight:600; margin-left:4px;">✓ ${isEn ? "Closed" : "Đã chốt"}</span>`;
+          }
+
+          return `
+            <tr>
+              <td>${formatDateTime(r.thoi_gian_gui)}</td>
+              <td><strong>${r.ten_doi}</strong></td>
+              <td>${ti18n(r.mau_ten_i18n)}</td>
+              <td>${r.ten_khu_vuc || "—"}</td>
+              <td>${r.so_nguoi_so_cuu} / ${r.so_ca_chuyen_vien}</td>
+              <td>${statusBadge(st)}${replyBadge}</td>
+              <td><div class="flex-gap" style="flex-wrap:wrap;">${actionBtns}</div></td>
+            </tr>`;
+        })
         .join("")
     : `<tr><td colspan="7" class="text-muted">${t("no_reports_yet")}</td></tr>`;
 }
 
-function viewReportDetail(code, note) {
-  alert(t("report_detail_alert", { code, note: note || t("no_note") }));
+function viewReportDetail(reportId) {
+  const r = cacheReports.find((x) => x.id === reportId);
+  if (!r) return;
+  const isEn = typeof getLang === "function" && getLang() === "en";
+  const teamReply = r.noi_dung_chi_tiet && r.noi_dung_chi_tiet.phan_hoi_doi;
+
+  const lines = [
+    `${isEn ? "Report" : "Mã báo cáo"}: ${r.ma_bao_cao}`,
+    `${isEn ? "Team" : "Đội gửi"}: ${r.ten_doi}`,
+    `${isEn ? "Zone" : "Khu vực"}: ${r.ten_khu_vuc || "—"}`,
+    `${isEn ? "First aid / Transfer" : "Sơ cứu / Chuyển viện"}: ${r.so_nguoi_so_cuu} / ${r.so_ca_chuyen_vien}`,
+    `${isEn ? "Note" : "Ghi chú"}: ${r.ghi_chu || t("no_note")}`,
+  ];
+  if (r.phan_hoi_trung_tam) {
+    lines.push(`\n${isEn ? "Coordinator clarification request" : "Trung tâm yêu cầu làm rõ"}: ${r.phan_hoi_trung_tam}`);
+  }
+  if (teamReply) {
+    lines.push(`${isEn ? "Team clarification reply" : "Đội đã phản hồi làm rõ"}: ${teamReply}`);
+  }
+  alert(lines.join("\n"));
+}
+
+async function markReportReviewed(reportId) {
+  const isEn = typeof getLang === "function" && getLang() === "en";
+  try {
+    await apiFetch(`/reports/${reportId}/review`, {
+      method: "PATCH",
+      body: JSON.stringify({ trang_thai_xu_ly: "da_xem" }),
+    });
+    showToast(isEn ? "Report marked as reviewed." : "Đã xác nhận xem báo cáo.", "success");
+    await loadDashboardView();
+  } catch (e) {
+    showToast(e.message, "error");
+  }
 }
 
 async function clarifyReport(reportId) {
@@ -1143,7 +1194,20 @@ document.getElementById("btn-ai-sample-2").addEventListener("click", () => {
 
   // WebSocket thời gian thực
   connectWS((msg) => {
-    showToast(wsLabel(msg.event), "info");
+    const isEn = typeof getLang === "function" && getLang() === "en";
+    const d = msg.data || msg.payload || msg;
+
+    if (msg.event === "report_updated" && d.action === "team_replied") {
+      showToast(
+        isEn
+          ? `${d.ten_doi || "Team"} replied to clarification for ${d.ma_bao_cao || "report"}`
+          : `${d.ten_doi || "Đội cấp cứu"} đã phản hồi làm rõ báo cáo ${d.ma_bao_cao || ""}`,
+        "success"
+      );
+    } else {
+      showToast(wsLabel(msg.event), "info");
+    }
+
     if (currentView === "map") loadOpsMap();
     if (currentView === "teams") loadTeamsView();
     if (currentView === "inventory") loadInventoryView();

@@ -847,22 +847,65 @@ async function loadReportsTab() {
   renderDraftsList();
 
   const sent = await apiFetch(`/reports?doi_id=${activeTeam.id}`);
+  const isEn = typeof getLang === "function" && getLang() === "en";
+  const escHtml = (s) =>
+    String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+
   document.getElementById("rep-sent-list").innerHTML = sent.length
     ? sent
-        .slice(0, 5)
-        .map(
-          (r) => `
-        <div class="card" style="padding:10px 12px; margin-bottom:8px; background:#f8fbff;">
-          <div class="flex-between">
-            <strong>${r.ma_bao_cao} · ${ti18n(r.mau_ten_i18n)}</strong>
-            ${statusBadge(r.trang_thai_xu_ly)}
-          </div>
-          <div class="text-muted">${formatDateTime(r.thoi_gian_gui)} · ${t("firstaid_short")}: ${r.so_nguoi_so_cuu}, ${t("transfer_short")}: ${r.so_ca_chuyen_vien}</div>
-          ${r.phan_hoi_trung_tam ? `<div style="margin-top:4px; color:var(--warning); font-weight:600;">${t("clarify_from_coord")}: ${r.phan_hoi_trung_tam}</div>` : ""}
-        </div>`
-        )
+        .slice(0, 8)
+        .map((r) => {
+          const st = r.trang_thai_xu_ly;
+          const needClarify = st === "can_lam_ro";
+          const teamReply = r.noi_dung_chi_tiet && r.noi_dung_chi_tiet.phan_hoi_doi;
+          const cardStyle = needClarify
+            ? "padding:12px; margin-bottom:10px; border:1.5px solid #f59e0b; background:#fffbeb;"
+            : "padding:10px 12px; margin-bottom:8px; background:#f8fbff;";
+
+          return `
+            <div class="card" style="${cardStyle}">
+              <div class="flex-between">
+                <strong>${r.ma_bao_cao} · ${ti18n(r.mau_ten_i18n)}</strong>
+                ${statusBadge(st)}
+              </div>
+              <div class="text-muted">${formatDateTime(r.thoi_gian_gui)} · ${t("firstaid_short")}: ${r.so_nguoi_so_cuu}, ${t("transfer_short")}: ${r.so_ca_chuyen_vien}</div>
+              ${r.phan_hoi_trung_tam ? `<div style="margin-top:6px; color:#b45309; font-weight:600; font-size:13px;">${t("clarify_from_coord")}: ${escHtml(r.phan_hoi_trung_tam)}</div>` : ""}
+              ${teamReply ? `<div style="margin-top:4px; color:#1d4ed8; font-size:13px;"><strong>${isEn ? "Your reply" : "Phản hồi của đội"}:</strong> ${escHtml(teamReply)}</div>` : ""}
+              ${st === "da_xem" ? `<div style="margin-top:4px; color:#15803d; font-size:13px; font-weight:600;">✓ ${isEn ? "Reviewed and confirmed by Coordination Center" : "Trung tâm điều phối đã xem và xác nhận"}</div>` : ""}
+              ${needClarify ? `<button type="button" class="btn btn-primary btn-sm mt-12" onclick="replyReportClarification('${r.id}', '${r.ma_bao_cao}')">${isEn ? "Reply to clarification" : "Phản hồi làm rõ"}</button>` : ""}
+            </div>`;
+        })
         .join("")
     : `<p class="text-muted">${t("no_sent_reports")}</p>`;
+}
+
+async function replyReportClarification(reportId, reportCode) {
+  const isEn = typeof getLang === "function" && getLang() === "en";
+  const reply = prompt(
+    isEn
+      ? `Enter clarification reply for ${reportCode}:`
+      : `Nhập nội dung phản hồi làm rõ cho báo cáo ${reportCode}:`
+  );
+  if (!reply || !reply.trim()) return;
+
+  try {
+    await apiFetch(`/reports/${reportId}/reply`, {
+      method: "PATCH",
+      body: JSON.stringify({ noi_dung_phan_hoi: reply.trim() }),
+    });
+    showToast(
+      isEn
+        ? `Clarification reply sent for ${reportCode}.`
+        : `Đã gửi phản hồi làm rõ cho báo cáo ${reportCode}.`,
+      "success"
+    );
+    await loadReportsTab();
+  } catch (e) {
+    showToast(e.message, "error");
+  }
 }
 
 function renderDraftsList() {
@@ -1167,7 +1210,30 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       return;
     }
-
+    if (msg.event === "report_updated") {
+      const isForThisTeam = !d.doi_id || (activeTeam && d.doi_id === activeTeam.id);
+      if (isForThisTeam && d.action === "clarify_requested") {
+        showToast(
+          isEn
+            ? `⚠ Coordination Center requested clarification on ${d.ma_bao_cao || "your report"}`
+            : `⚠ Trung tâm yêu cầu làm rõ báo cáo ${d.ma_bao_cao || ""}: ${d.phan_hoi_trung_tam || ""}`,
+          "error"
+        );
+      } else if (isForThisTeam && d.action === "marked_reviewed") {
+        showToast(
+          isEn
+            ? `✓ Report ${d.ma_bao_cao || ""} has been reviewed.`
+            : `✓ Trung tâm đã xem và xác nhận báo cáo ${d.ma_bao_cao || ""}.`,
+          "success"
+        );
+      } else {
+        showToast(wsLabel(msg.event), "info");
+      }
+      if (activeTab === "reports" && !document.getElementById("rep-select-box").classList.contains("hidden")) {
+        loadReportsTab();
+      }
+      return;
+    }
     showToast(wsLabel(msg.event), "info");
     if (activeTab === "missions" && document.getElementById("connect-subview").classList.contains("hidden")) {
       loadMissionsTab();

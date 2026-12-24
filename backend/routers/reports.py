@@ -32,7 +32,8 @@ class ReportCreate(BaseModel):
 class ReportReviewUpdate(BaseModel):
     trang_thai_xu_ly: Literal["moi_tiep_nhan", "da_xem", "can_lam_ro"]
     phan_hoi_trung_tam: Optional[str] = None
-
+class ReportClarifyReply(BaseModel):
+    noi_dung_phan_hoi: str = Field(..., min_length=1)
 
 def _build_report_filters(
     khu_vuc_id: Optional[str],
@@ -106,15 +107,55 @@ async def create_report(payload: ReportCreate):
     ma_bc = f"BC-{uuid.uuid4().hex[:5].upper()}"
     with get_conn() as conn:
         with conn.cursor() as cur:
+            nhiem_vu_id = payload.nhiem_vu_id
             khu_vuc_id = payload.khu_vuc_id
-            if not khu_vuc_id and payload.nhiem_vu_id:
+
+            if not khu_vuc_id and nhiem_vu_id:
                 cur.execute(
                     "SELECT khu_vuc_id FROM nhiem_vu_dieu_phoi WHERE id = %s;",
-                    (payload.nhiem_vu_id,),
+                    (nhiem_vu_id,),
                 )
                 nv = cur.fetchone()
                 if nv:
                     khu_vuc_id = nv["khu_vuc_id"]
+
+            # 1. Tự gắn theo nhiệm vụ gần nhất của đội (ưu tiên nhiệm vụ đang làm)
+            if not khu_vuc_id:
+                cur.execute(
+                    """
+                    SELECT id, khu_vuc_id
+                    FROM nhiem_vu_dieu_phoi
+                    WHERE doi_id = %s
+                    ORDER BY
+                        CASE WHEN trang_thai NOT IN ('hoan_thanh', 'khong_the_tiep_can') THEN 0 ELSE 1 END ASC,
+                        giao_luc DESC
+                    LIMIT 1;
+                    """,
+                    (payload.doi_id,),
+                )
+                latest_nv = cur.fetchone()
+                if latest_nv:
+                    nhiem_vu_id = nhiem_vu_id or latest_nv["id"]
+                    khu_vuc_id = latest_nv["khu_vuc_id"]
+
+            # 2. Dự phòng PostGIS: nếu đội chưa từng có nhiệm vụ -> tự gắn khu vực thảm họa gần vị trí gửi nhất
+            if not khu_vuc_id:
+                cur.execute(
+                    """
+                    SELECT id
+                    FROM khu_vuc_tham_hoa
+                    WHERE trang_thai = 'dang_hoat_dong'
+                    ORDER BY ST_Distance(
+                        tam_tham_hoa::geography,
+                        ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography
+                    ) ASC
+                    LIMIT 1;
+                    """,
+                    (payload.kinh_do, payload.vi_do),
+                )
+                nearest_kv = cur.fetchone()
+                if nearest_kv:
+                    khu_vuc_id = nearest_kv["id"]
 
             cur.execute(
                 """
@@ -134,7 +175,7 @@ async def create_report(payload: ReportCreate):
                     ma_bc,
                     payload.mau_bao_cao_id,
                     payload.doi_id,
-                    payload.nhiem_vu_id,
+                    nhiem_vu_id,
                     khu_vuc_id,
                     payload.so_nguoi_so_cuu,
                     payload.so_ca_chuyen_vien,
@@ -245,26 +286,112 @@ def list_reports(
 
 @router.patch("/reports/{report_id}/review")
 async def review_report(report_id: str, payload: ReportReviewUpdate):
-    """UC-14 A1 (MH-17): Điều phối viên đánh dấu đã xem hoặc gửi yêu cầu làm rõ về đội."""
+    """UC-14 A1 (MH-17): Điều phối viên đánh dấu đã xem (chốt báo cáo) hoặc gửi yêu cầu làm rõ về đội."""
     with get_conn() as conn:
         with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, ma_bao_cao, doi_id, trang_thai_xu_ly FROM bao_cao_cuu_tro WHERE id = %s FOR UPDATE;",
+                (report_id,),
+            )
+            current = cur.fetchone()
+            if not current:
+                raise HTTPException(status_code=404, detail="Không tìm thấy báo cáo")
+
+            if current["trang_thai_xu_ly"] == "da_xem":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Báo cáo này đã được xác nhận 'Đã xem' và đóng xử lý.",
+                )
+
             cur.execute(
                 """
                 UPDATE bao_cao_cuu_tro
                 SET trang_thai_xu_ly = %s,
-                    phan_hoi_trung_tam = COALESCE(%s, phan_hoi_trung_tam)
+                    phan_hoi_trung_tam = COALESCE(%s, phan_hoi_trung_tam),
+                    cap_nhat_luc = NOW()
                 WHERE id = %s
-                RETURNING id, ma_bao_cao, trang_thai_xu_ly, phan_hoi_trung_tam, cap_nhat_luc;
+                RETURNING id, ma_bao_cao, doi_id, trang_thai_xu_ly, phan_hoi_trung_tam, cap_nhat_luc;
                 """,
                 (payload.trang_thai_xu_ly, payload.phan_hoi_trung_tam, report_id),
             )
             updated = cur.fetchone()
-            if not updated:
-                raise HTTPException(status_code=404, detail="Không tìm thấy báo cáo")
 
     await ws_manager.broadcast(
         "report_updated",
-        {"id": str(report_id), "trang_thai_xu_ly": payload.trang_thai_xu_ly},
+        {
+            "id": str(report_id),
+            "ma_bao_cao": updated["ma_bao_cao"],
+            "doi_id": str(updated["doi_id"]),
+            "trang_thai_xu_ly": payload.trang_thai_xu_ly,
+            "phan_hoi_trung_tam": updated["phan_hoi_trung_tam"],
+            "action": "clarify_requested" if payload.trang_thai_xu_ly == "can_lam_ro" else "marked_reviewed",
+        },
+    )
+    return updated
+
+
+@router.patch("/reports/{report_id}/reply")
+async def reply_report_clarification(report_id: str, payload: ReportClarifyReply):
+    """Đội cấp cứu gửi phản hồi làm rõ trực tiếp lên báo cáo đang ở trạng thái 'can_lam_ro'."""
+    reply_text = payload.noi_dung_phan_hoi.strip()
+    if not reply_text:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập nội dung phản hồi làm rõ")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT bc.id, bc.ma_bao_cao, bc.doi_id, bc.trang_thai_xu_ly, bc.ghi_chu, d.ten_doi
+                FROM bao_cao_cuu_tro bc
+                JOIN doi_cap_cuu d ON d.id = bc.doi_id
+                WHERE bc.id = %s
+                FOR UPDATE OF bc;
+                """,
+                (report_id,),
+            )
+            current = cur.fetchone()
+            if not current:
+                raise HTTPException(status_code=404, detail="Không tìm thấy báo cáo")
+
+            if current["trang_thai_xu_ly"] != "can_lam_ro":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Chỉ có thể phản hồi đối với báo cáo đang ở trạng thái 'Cần làm rõ'.",
+                )
+
+            old_note = (current["ghi_chu"] or "").strip()
+            new_note = f"{old_note}\n[Phản hồi làm rõ]: {reply_text}" if old_note else f"[Phản hồi làm rõ]: {reply_text}"
+            reply_meta = {"phan_hoi_doi": reply_text, "phan_hoi_doi_luc": now_iso}
+
+            cur.execute(
+                """
+                UPDATE bao_cao_cuu_tro
+                SET trang_thai_xu_ly = 'moi_tiep_nhan',
+                    ghi_chu = %s,
+                    noi_dung_chi_tiet = COALESCE(noi_dung_chi_tiet, '{}'::jsonb) || %s::jsonb,
+                    cap_nhat_luc = NOW()
+                WHERE id = %s
+                RETURNING id, ma_bao_cao, doi_id, trang_thai_xu_ly, ghi_chu, noi_dung_chi_tiet, cap_nhat_luc;
+                """,
+                (new_note, Jsonb(reply_meta), report_id),
+            )
+            updated = cur.fetchone()
+
+    from routers.ai import embed_report_safe
+    await embed_report_safe(str(report_id))
+
+    await ws_manager.broadcast(
+        "report_updated",
+        {
+            "id": str(report_id),
+            "ma_bao_cao": updated["ma_bao_cao"],
+            "doi_id": str(updated["doi_id"]),
+            "ten_doi": current["ten_doi"],
+            "trang_thai_xu_ly": "moi_tiep_nhan",
+            "noi_dung_phan_hoi": reply_text,
+            "action": "team_replied",
+        },
     )
     return updated
 

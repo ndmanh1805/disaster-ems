@@ -62,6 +62,12 @@ class ResourceRequestCreate(BaseModel):
         return self
 
 
+class ResourceRequestUpdate(BaseModel):
+    muc_do_khan: Optional[Literal["khan_cap", "cao", "binh_thuong"]] = None
+    ly_do_nhu_cau: Optional[str] = Field(None, min_length=1)
+    chi_tiet: Optional[list[RequestItemInput]] = Field(None, min_length=1)
+
+
 class DistributionLineInput(BaseModel):
     ton_kho_id: str
     so_luong: int = Field(..., gt=0)
@@ -81,6 +87,21 @@ class DistributionCreate(BaseModel):
 class DistributionStatusUpdate(BaseModel):
     trang_thai: Literal["dang_chuan_bi", "dang_van_chuyen", "da_giao_nhan", "da_huy"]
     ghi_chu: Optional[str] = None
+
+
+DISTRIBUTION_ALLOWED_TRANSITIONS = {
+    "dang_chuan_bi": {"dang_van_chuyen", "da_giao_nhan", "da_huy"},
+    "dang_van_chuyen": {"da_giao_nhan", "da_huy"},
+    "da_giao_nhan": set(),
+    "da_huy": set(),
+}
+
+DISTRIBUTION_STATUS_LABELS = {
+    "dang_chuan_bi": "Đang chuẩn bị",
+    "dang_van_chuyen": "Đang vận chuyển",
+    "da_giao_nhan": "Đã giao nhận",
+    "da_huy": "Đã hủy",
+}
 
 
 def _normalize_i18n(val: Union[dict, str]) -> dict:
@@ -396,9 +417,105 @@ async def create_resource_request(payload: ResourceRequestCreate):
                 )
 
     await ws_manager.broadcast(
-        "resource_request_created", {"id": str(created["id"]), "ma_yeu_cau": ma_yc}
+        "resource_request_created",
+        {
+            "id": str(created["id"]),
+            "ma_yeu_cau": ma_yc,
+            "doi_id": payload.doi_id,
+            "co_so_y_te_id": payload.co_so_y_te_id,
+        },
     )
     return created
+
+
+@router.put("/resource-requests/{request_id}")
+async def update_resource_request(request_id: str, payload: ResourceRequestUpdate):
+    """UC-06: Cho phép Đội/Bệnh viện sửa yêu cầu khi CHƯA được phê duyệt; khóa cứng ngay sau khi đã duyệt."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT yc.id, yc.ma_yeu_cau, yc.doi_id, yc.co_so_y_te_id, yc.trang_thai,
+                       d.ten_doi, cs.ten_co_so
+                FROM yeu_cau_tai_nguyen yc
+                LEFT JOIN doi_cap_cuu d ON d.id = yc.doi_id
+                LEFT JOIN co_so_y_te cs ON cs.id = yc.co_so_y_te_id
+                WHERE yc.id = %s
+                FOR UPDATE OF yc;
+                """,
+                (request_id,),
+            )
+            current = cur.fetchone()
+            if not current:
+                raise HTTPException(status_code=404, detail="Không tìm thấy phiếu yêu cầu tài nguyên")
+
+            cur.execute(
+                "SELECT COALESCE(SUM(so_luong_da_cap), 0) AS da_cap FROM chi_tiet_yeu_cau_tai_nguyen WHERE yeu_cau_id = %s;",
+                (request_id,),
+            )
+            da_cap = int(cur.fetchone()["da_cap"] or 0)
+
+            if current["trang_thai"] != "cho_xu_ly" or da_cap > 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Yêu cầu tài nguyên đã được phê duyệt nên không thể chỉnh sửa. Nếu phát sinh thêm, vui lòng tạo yêu cầu mới.",
+                )
+
+            set_parts = ["cap_nhat_luc = NOW()"]
+            params = []
+            if payload.muc_do_khan is not None:
+                set_parts.append("muc_do_khan = %s")
+                params.append(payload.muc_do_khan)
+            if payload.ly_do_nhu_cau is not None:
+                clean_reason = payload.ly_do_nhu_cau.strip()
+                if not clean_reason:
+                    raise HTTPException(status_code=400, detail="Mô tả nhu cầu không được để trống")
+                set_parts.append("ly_do_nhu_cau = %s")
+                params.append(clean_reason)
+
+            params.append(request_id)
+            cur.execute(
+                f"""
+                UPDATE yeu_cau_tai_nguyen
+                SET {', '.join(set_parts)}
+                WHERE id = %s
+                RETURNING id, ma_yeu_cau, doi_id, co_so_y_te_id, muc_do_khan, ly_do_nhu_cau, trang_thai, cap_nhat_luc;
+                """,
+                params,
+            )
+            updated = cur.fetchone()
+
+            if payload.chi_tiet is not None:
+                cur.execute(
+                    "DELETE FROM chi_tiet_yeu_cau_tai_nguyen WHERE yeu_cau_id = %s;",
+                    (request_id,),
+                )
+                for item in payload.chi_tiet:
+                    cur.execute(
+                        """
+                        INSERT INTO chi_tiet_yeu_cau_tai_nguyen (
+                            yeu_cau_id, tai_nguyen_id, so_luong_yeu_cau
+                        )
+                        VALUES (%s, %s, %s)
+                        ON CONFLICT (yeu_cau_id, tai_nguyen_id) DO UPDATE
+                        SET so_luong_yeu_cau = chi_tiet_yeu_cau_tai_nguyen.so_luong_yeu_cau + EXCLUDED.so_luong_yeu_cau;
+                        """,
+                        (request_id, item.tai_nguyen_id, item.so_luong_yeu_cau),
+                    )
+
+            sender_name = current["ten_doi"] or current["ten_co_so"] or ""
+
+    await ws_manager.broadcast(
+        "resource_request_updated",
+        {
+            "id": str(request_id),
+            "ma_yeu_cau": updated["ma_yeu_cau"],
+            "doi_id": str(updated["doi_id"]) if updated["doi_id"] else None,
+            "co_so_y_te_id": str(updated["co_so_y_te_id"]) if updated["co_so_y_te_id"] else None,
+            "ten_nguoi_gui": sender_name,
+        },
+    )
+    return updated
 
 
 # ---------- UC-07: Gợi ý kho gần nhất & Lệnh phân phối ----------
@@ -495,8 +612,11 @@ def list_distributions(
 
 @router.post("/distributions", status_code=201)
 async def create_distributions(payload: DistributionCreate):
-    """UC-07 (MH-07): Tạo lệnh phân phối (hỗ trợ gộp nhiều kho); Trigger tự giữ chỗ tồn kho."""
+    """UC-07 (MH-07): Tạo lệnh phân phối (hỗ trợ gộp nhiều kho); khóa phiếu yêu cầu và giữ chỗ tồn kho."""
     created_orders = []
+    req_ma = None
+    new_req_status = None
+
     with get_conn() as conn:
         with conn.cursor() as cur:
             doi_nhan_id = payload.doi_nhan_id
@@ -507,16 +627,23 @@ async def create_distributions(payload: DistributionCreate):
             if payload.yeu_cau_id:
                 cur.execute(
                     """
-                    SELECT doi_id, co_so_y_te_id,
+                    SELECT id, ma_yeu_cau, doi_id, co_so_y_te_id, trang_thai,
                            ST_X(vi_tri_nhan) AS lon, ST_Y(vi_tri_nhan) AS lat
                     FROM yeu_cau_tai_nguyen
-                    WHERE id = %s;
+                    WHERE id = %s
+                    FOR UPDATE;
                     """,
                     (payload.yeu_cau_id,),
                 )
                 req = cur.fetchone()
                 if not req:
                     raise HTTPException(status_code=404, detail="Không tìm thấy phiếu yêu cầu")
+                if req["trang_thai"] == "da_phan_bo_du":
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Phiếu yêu cầu {req['ma_yeu_cau']} đã được phê duyệt và phân bổ đủ.",
+                    )
+                req_ma = req["ma_yeu_cau"]
                 doi_nhan_id = doi_nhan_id or req["doi_id"]
                 csyt_nhan_id = csyt_nhan_id or req["co_so_y_te_id"]
                 lon = lon if lon is not None else req["lon"]
@@ -580,7 +707,6 @@ async def create_distributions(payload: DistributionCreate):
                 created_orders.append(order)
 
                 for it in items:
-                    # Trigger trg_ctpp_giu_cho_ton_kho tự động cộng so_luong_dang_giu
                     cur.execute(
                         """
                         INSERT INTO chi_tiet_phan_phoi (lenh_id, ton_kho_id, tai_nguyen_id, so_luong)
@@ -616,21 +742,61 @@ async def create_distributions(payload: DistributionCreate):
                     else ("da_phan_bo_mot_phan" if st["co_cap"] else "cho_xu_ly")
                 )
                 cur.execute(
-                    "UPDATE yeu_cau_tai_nguyen SET trang_thai = %s WHERE id = %s;",
+                    "UPDATE yeu_cau_tai_nguyen SET trang_thai = %s, cap_nhat_luc = NOW() WHERE id = %s;",
                     (new_req_status, payload.yeu_cau_id),
                 )
 
     await ws_manager.broadcast(
-        "distribution_created", {"orders": [str(o["id"]) for o in created_orders]}
+        "distribution_created",
+        {
+            "orders": [str(o["id"]) for o in created_orders],
+            "ma_lenhs": [o["ma_lenh"] for o in created_orders],
+            "yeu_cau_id": str(payload.yeu_cau_id) if payload.yeu_cau_id else None,
+            "ma_yeu_cau": req_ma,
+            "doi_nhan_id": str(doi_nhan_id) if doi_nhan_id else None,
+            "co_so_y_te_nhan_id": str(csyt_nhan_id) if csyt_nhan_id else None,
+            "new_req_status": new_req_status,
+        },
     )
     return created_orders
 
 
 @router.patch("/distributions/{lenh_id}/status")
 async def update_distribution_status(lenh_id: str, payload: DistributionStatusUpdate):
-    """UC-07 (MH-07 & MH-08): Cập nhật giao nhận; Trigger tự chốt hoặc hoàn trả tồn kho."""
+    """UC-07 (MH-07 & MH-08): Cập nhật giao nhận theo đúng vòng đời; chặn chốt đúp hoặc quay ngược trạng thái."""
     with get_conn() as conn:
         with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, ma_lenh, trang_thai, doi_nhan_id, co_so_y_te_nhan_id
+                FROM lenh_phan_phoi
+                WHERE id = %s
+                FOR UPDATE;
+                """,
+                (lenh_id,),
+            )
+            current = cur.fetchone()
+            if not current:
+                raise HTTPException(status_code=404, detail="Không tìm thấy lệnh phân phối")
+
+            cur_status = current["trang_thai"]
+            if payload.trang_thai == cur_status:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Lệnh phân phối {current['ma_lenh']} hiện đang ở trạng thái '{DISTRIBUTION_STATUS_LABELS.get(cur_status, cur_status)}'.",
+                )
+
+            allowed_next = DISTRIBUTION_ALLOWED_TRANSITIONS.get(cur_status, set())
+            if payload.trang_thai not in allowed_next:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Không thể chuyển lệnh {current['ma_lenh']} từ "
+                        f"'{DISTRIBUTION_STATUS_LABELS.get(cur_status, cur_status)}' sang "
+                        f"'{DISTRIBUTION_STATUS_LABELS.get(payload.trang_thai, payload.trang_thai)}'."
+                    ),
+                )
+
             cur.execute(
                 """
                 UPDATE lenh_phan_phoi
@@ -642,11 +808,15 @@ async def update_distribution_status(lenh_id: str, payload: DistributionStatusUp
                 (payload.trang_thai, payload.ghi_chu, lenh_id),
             )
             updated = cur.fetchone()
-            if not updated:
-                raise HTTPException(status_code=404, detail="Không tìm thấy lệnh phân phối")
 
     await ws_manager.broadcast(
         "distribution_updated",
-        {"id": str(lenh_id), "trang_thai": payload.trang_thai},
+        {
+            "id": str(lenh_id),
+            "ma_lenh": updated["ma_lenh"],
+            "trang_thai": payload.trang_thai,
+            "doi_nhan_id": str(current["doi_nhan_id"]) if current["doi_nhan_id"] else None,
+            "co_so_y_te_nhan_id": str(current["co_so_y_te_nhan_id"]) if current["co_so_y_te_nhan_id"] else None,
+        },
     )
     return updated

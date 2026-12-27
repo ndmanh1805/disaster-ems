@@ -583,9 +583,24 @@ async function selectResourceRequest(reqId, reqsList) {
   const req = reqs.find((r) => r.id === reqId);
   if (!req) return;
 
+  const isEn = typeof getLang === "function" && getLang() === "en";
+  const isFulfilled = req.trang_thai === "da_phan_bo_du";
   const summary = (req.chi_tiet || []).map((c) => `${ti18n(c.ten_i18n)} × ${c.so_luong_yeu_cau}`).join(", ");
   document.getElementById("dist-selected-title").textContent = `${req.ma_yeu_cau}: ${summary}`;
-  document.getElementById("dist-selected-sub").textContent = `${t("dest_lbl")}: ${req.ten_doi || req.ten_co_so} (${req.dia_diem_nhan || t("by_coords")})`;
+
+  const reasonNote = req.ly_do_nhu_cau ? ` · ${req.ly_do_nhu_cau}` : "";
+  const doneNote = isFulfilled
+    ? (isEn ? " · ✓ Fully approved & allocated" : " · ✓ Đã phê duyệt và phân bổ đủ")
+    : "";
+  document.getElementById("dist-selected-sub").textContent =
+    `${t("dest_lbl")}: ${req.ten_doi || req.ten_co_so} (${req.dia_diem_nhan || t("by_coords")})${reasonNote}${doneNote}`;
+
+  const createBtn = document.getElementById("btn-create-dist");
+  if (createBtn) {
+    createBtn.disabled = isFulfilled;
+    createBtn.style.opacity = isFulfilled ? "0.5" : "1";
+    createBtn.style.cursor = isFulfilled ? "not-allowed" : "pointer";
+  }
 
   const whs = await apiFetch(`/resource-requests/${reqId}/suggested-warehouses`);
   const tbody = document.getElementById("suggested-wh-body");
@@ -596,12 +611,12 @@ async function selectResourceRequest(reqId, reqsList) {
           const defQty = Math.min(w.so_luong_kha_dung, remain || w.so_luong_yeu_cau);
           return `
             <tr>
-              <td><input type="checkbox" class="wh-pick" data-tk="${w.ton_kho_id}" ${idx === 0 ? "checked" : ""} /></td>
+              <td><input type="checkbox" class="wh-pick" data-tk="${w.ton_kho_id}" ${!isFulfilled && idx === 0 ? "checked" : ""} ${isFulfilled ? "disabled" : ""} /></td>
               <td>${w.ten_kho}</td>
               <td>${ti18n(w.ten_i18n)}</td>
               <td>${formatMeters(w.khoang_cach_met)}</td>
               <td>${w.so_luong_kha_dung} ${w.don_vi_tinh}</td>
-              <td><input type="number" class="input wh-qty" data-tk="${w.ton_kho_id}" value="${defQty}" min="1" max="${w.so_luong_kha_dung}" style="width:90px;" /></td>
+              <td><input type="number" class="input wh-qty" data-tk="${w.ton_kho_id}" value="${defQty}" min="1" max="${w.so_luong_kha_dung}" style="width:90px;" ${isFulfilled ? "disabled" : ""} /></td>
             </tr>`;
         })
         .join("")
@@ -1202,6 +1217,20 @@ document.getElementById("btn-ai-sample-2").addEventListener("click", () => {
         isEn
           ? `${d.ten_doi || "Team"} replied to clarification for ${d.ma_bao_cao || "report"}`
           : `${d.ten_doi || "Đội cấp cứu"} đã phản hồi làm rõ báo cáo ${d.ma_bao_cao || ""}`,
+        "success"
+      );
+    } else if (msg.event === "resource_request_updated") {
+      showToast(
+        isEn
+          ? `${d.ten_nguoi_gui || "Unit"} edited resource request ${d.ma_yeu_cau || ""}`
+          : `${d.ten_nguoi_gui || "Đơn vị"} vừa điều chỉnh phiếu yêu cầu ${d.ma_yeu_cau || ""}`,
+        "info"
+      );
+    } else if (msg.event === "distribution_updated" && d.trang_thai === "da_giao_nhan") {
+      showToast(
+        isEn
+          ? `Order ${d.ma_lenh || ""} has been confirmed received.`
+          : `Đơn vị nhận đã xác nhận giao nhận lệnh ${d.ma_lenh || ""}.`,
         "success"
       );
     } else {

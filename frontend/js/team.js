@@ -711,6 +711,17 @@ async function submitRegisterTeam() {
 
 // ==================== TAB 3: TÀI NGUYÊN ====================
 
+let teamRequestsCache = [];
+let editingTeamReqId = null;
+
+function escAttr(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 async function loadTeamDistributionsOnly() {
   if (!activeTeam) return;
   const dists = await apiFetch(`/distributions?doi_nhan_id=${activeTeam.id}`);
@@ -735,6 +746,144 @@ async function loadTeamDistributionsOnly() {
     : `<p class="text-muted">${t("no_incoming_dist")}</p>`;
 }
 
+async function loadTeamRequestsOnly() {
+  if (!activeTeam) return;
+  const isEn = typeof getLang === "function" && getLang() === "en";
+  const titleEl = document.getElementById("team-sent-req-title");
+  if (titleEl) titleEl.textContent = isEn ? "Submitted Resource Requests" : "Phiếu yêu cầu đã gửi";
+
+  teamRequestsCache = await apiFetch(`/resource-requests?doi_id=${activeTeam.id}`);
+  renderTeamRequestsList();
+}
+
+function renderTeamRequestsList() {
+  const box = document.getElementById("team-requests-box");
+  if (!box) return;
+  const isEn = typeof getLang === "function" && getLang() === "en";
+
+  if (!teamRequestsCache.length) {
+    box.innerHTML = `<p class="text-muted">${t("no_requests")}</p>`;
+    return;
+  }
+
+  box.innerHTML = teamRequestsCache
+    .map((r) => {
+      const itemsTxt = (r.chi_tiet || [])
+        .map((c) => `${ti18n(c.ten_i18n)} × ${c.so_luong_yeu_cau}${c.so_luong_da_cap > 0 ? ` (${isEn ? "allocated" : "đã cấp"}: ${c.so_luong_da_cap})` : ""}`)
+        .join(", ");
+      const canEdit = r.trang_thai === "cho_xu_ly";
+      const isEditing = canEdit && editingTeamReqId === r.id;
+
+      if (isEditing) {
+        const firstItem = (r.chi_tiet && r.chi_tiet[0]) || {};
+        const catOptions = allCatalog
+          .map(
+            (c) =>
+              `<option value="${c.id}" ${c.id === firstItem.tai_nguyen_id ? "selected" : ""}>${ti18n(c.ten_i18n)} (${c.don_vi_tinh})</option>`
+          )
+          .join("");
+
+        return `
+          <div class="card" style="padding:12px; margin-bottom:10px; border:1.5px solid var(--primary); background:#f8fbff;">
+            <div class="flex-between mb-12">
+              <strong>${isEn ? "Edit request" : "Chỉnh sửa phiếu"} ${r.ma_yeu_cau}</strong>
+              ${statusBadge(r.trang_thai)}
+            </div>
+            <div class="form-group">
+              <label>${t("res_name_req")}</label>
+              <select id="edit-treq-res-${r.id}" class="input">${catOptions}</select>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label>${t("qty_req")}</label>
+                <input id="edit-treq-qty-${r.id}" type="number" class="input" min="1" value="${firstItem.so_luong_yeu_cau || 1}" />
+              </div>
+              <div class="form-group">
+                <label>${t("urgency_level_req")}</label>
+                <select id="edit-treq-urg-${r.id}" class="input">
+                  <option value="khan_cap" ${r.muc_do_khan === "khan_cap" ? "selected" : ""}>${t("st_khan_cap")}</option>
+                  <option value="cao" ${r.muc_do_khan === "cao" ? "selected" : ""}>${t("st_cao")}</option>
+                  <option value="binh_thuong" ${r.muc_do_khan === "binh_thuong" ? "selected" : ""}>${t("st_binh_thuong")}</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>${t("need_desc_req")}</label>
+              <input id="edit-treq-reason-${r.id}" class="input" value="${escAttr(r.ly_do_nhu_cau)}" />
+            </div>
+            <div class="flex-gap">
+              <button type="button" class="btn btn-primary btn-sm" onclick="saveTeamReqEdit('${r.id}')">${isEn ? "Save changes" : "Lưu thay đổi"}</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="cancelTeamReqEdit()">${t("cancel")}</button>
+            </div>
+          </div>`;
+      }
+
+      const footerHtml = canEdit
+        ? `<div class="mt-12"><button type="button" class="btn btn-outline btn-sm" onclick="openTeamReqEdit('${r.id}')">${isEn ? "Edit request" : "Sửa yêu cầu"}</button></div>`
+        : `<div class="mt-12" style="padding:8px 10px; border-radius:8px; background:#ecfdf5; border:1px solid #86efac; color:#166534; font-size:12.5px;">
+             ✓ ${isEn
+               ? "Request has been approved and locked. If additional items are needed, please submit a new request."
+               : "Yêu cầu tài nguyên đã được phê duyệt (không thể chỉnh sửa). Nếu phát sinh thêm, vui lòng tạo yêu cầu mới."}
+           </div>`;
+
+      return `
+        <div class="card" style="padding:12px; margin-bottom:10px;">
+          <div class="flex-between">
+            <strong>${r.ma_yeu_cau}</strong>
+            <div class="flex-gap">
+              ${statusBadge(r.muc_do_khan)}
+              ${statusBadge(r.trang_thai)}
+            </div>
+          </div>
+          <div style="margin:6px 0;"><strong>${itemsTxt}</strong></div>
+          <div class="text-muted">${escAttr(r.ly_do_nhu_cau)} · ${formatTime(r.tao_luc)}</div>
+          ${footerHtml}
+        </div>`;
+    })
+    .join("");
+}
+
+async function openTeamReqEdit(reqId) {
+  if (!allCatalog.length) allCatalog = await apiFetch("/resource-catalog");
+  editingTeamReqId = reqId;
+  renderTeamRequestsList();
+}
+
+function cancelTeamReqEdit() {
+  editingTeamReqId = null;
+  renderTeamRequestsList();
+}
+
+async function saveTeamReqEdit(reqId) {
+  const isEn = typeof getLang === "function" && getLang() === "en";
+  const resId = document.getElementById(`edit-treq-res-${reqId}`)?.value;
+  const qty = Number(document.getElementById(`edit-treq-qty-${reqId}`)?.value);
+  const urg = document.getElementById(`edit-treq-urg-${reqId}`)?.value;
+  const reason = document.getElementById(`edit-treq-reason-${reqId}`)?.value.trim();
+
+  if (!resId || !qty || qty <= 0 || !reason) {
+    return showToast(t("err_req_invalid"), "error");
+  }
+
+  try {
+    await apiFetch(`/resource-requests/${reqId}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        muc_do_khan: urg,
+        ly_do_nhu_cau: reason,
+        chi_tiet: [{ tai_nguyen_id: resId, so_luong_yeu_cau: qty }],
+      }),
+    });
+    editingTeamReqId = null;
+    showToast(isEn ? "Resource request updated." : "Đã cập nhật phiếu yêu cầu tài nguyên.", "success");
+    await loadTeamRequestsOnly();
+  } catch (e) {
+    showToast(e.message, "error");
+    editingTeamReqId = null;
+    await loadTeamRequestsOnly();
+  }
+}
+
 async function loadResourcesTab() {
   if (!activeTeam) return;
   if (!allCatalog.length) allCatalog = await apiFetch("/resource-catalog");
@@ -749,7 +898,7 @@ async function loadResourcesTab() {
     reqMarker.setLatLng(e.latlng);
   });
 
-  await loadTeamDistributionsOnly();
+  await Promise.all([loadTeamDistributionsOnly(), loadTeamRequestsOnly()]);
 }
 
 function renderResourceCatalogOptions() {
@@ -788,6 +937,7 @@ async function submitResourceRequest() {
     });
     showToast(t("ok_req_sent", { code: created.ma_yeu_cau }), "success");
     document.getElementById("req-reason").value = "";
+    await loadTeamRequestsOnly();
   } catch (e) {
     showToast(e.message, "error");
   }
@@ -1158,6 +1308,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     } else if (activeTab === "resources") {
       renderResourceCatalogOptions();
       loadTeamDistributionsOnly();
+      loadTeamRequestsOnly();
     } else if (activeTab === "reports") {
       if (!document.getElementById("rep-form-box").classList.contains("hidden")) {
         refreshReportFormLabelsOnly();
@@ -1231,6 +1382,32 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       if (activeTab === "reports" && !document.getElementById("rep-select-box").classList.contains("hidden")) {
         loadReportsTab();
+      }
+      return;
+    }
+    if (msg.event === "distribution_created") {
+      const isForThisTeam = !d.doi_nhan_id || (activeTeam && d.doi_nhan_id === activeTeam.id);
+      if (isForThisTeam) {
+        if (editingTeamReqId && d.yeu_cau_id === editingTeamReqId) editingTeamReqId = null;
+        const codeTxt = d.ma_yeu_cau ? ` ${d.ma_yeu_cau}` : "";
+        showToast(
+          isEn
+            ? `✓ Resource request${codeTxt} has been approved & dispatched (locked from editing).`
+            : `✓ Yêu cầu tài nguyên${codeTxt} đã được phê duyệt (không thể chỉnh sửa). Nếu cần thêm, hãy tạo yêu cầu mới.`,
+          "success"
+        );
+      }
+      if (activeTab === "resources") {
+        loadTeamDistributionsOnly();
+        loadTeamRequestsOnly();
+      }
+      return;
+    }
+
+    if (msg.event === "resource_request_updated" || msg.event === "distribution_updated") {
+      if (activeTab === "resources") {
+        loadTeamDistributionsOnly();
+        loadTeamRequestsOnly();
       }
       return;
     }

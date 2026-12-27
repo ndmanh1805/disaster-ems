@@ -381,6 +381,17 @@ async function respondConnection(connId, status, victimsCount) {
 
 // ==================== YÊU CẦU & NHẬN TÀI NGUYÊN ====================
 
+let hospRequestsCache = [];
+let editingHospReqId = null;
+
+function escHospAttr(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 async function loadHospitalResourcesView() {
   if (!activeHospital) return;
   if (!allCatalog.length) allCatalog = await apiFetch("/resource-catalog");
@@ -409,22 +420,136 @@ async function loadHospitalResourcesView() {
         .join("")
     : `<p class="text-muted">${t("no_hosp_dist")}</p>`;
 
-  document.getElementById("hosp-requests-list").innerHTML = reqs.length
-    ? reqs
-        .map((r) => {
-          const itemsTxt = (r.chi_tiet || []).map((c) => `${ti18n(c.ten_i18n)} × ${c.so_luong_yeu_cau}`).join(", ");
-          return `
-            <div class="card" style="padding:10px 12px; margin-bottom:8px;">
-              <div class="flex-between">
-                <strong>${r.ma_yeu_cau}</strong>
-                ${statusBadge(r.trang_thai)}
+  hospRequestsCache = reqs;
+  renderHospRequestsList();
+}
+
+function renderHospRequestsList() {
+  const box = document.getElementById("hosp-requests-list");
+  if (!box) return;
+  const isEn = typeof getLang === "function" && getLang() === "en";
+
+  if (!hospRequestsCache.length) {
+    box.innerHTML = `<p class="text-muted">${t("no_requests")}</p>`;
+    return;
+  }
+
+  box.innerHTML = hospRequestsCache
+    .map((r) => {
+      const itemsTxt = (r.chi_tiet || [])
+        .map((c) => `${ti18n(c.ten_i18n)} × ${c.so_luong_yeu_cau}${c.so_luong_da_cap > 0 ? ` (${isEn ? "allocated" : "đã cấp"}: ${c.so_luong_da_cap})` : ""}`)
+        .join(", ");
+      const canEdit = r.trang_thai === "cho_xu_ly";
+      const isEditing = canEdit && editingHospReqId === r.id;
+
+      if (isEditing) {
+        const firstItem = (r.chi_tiet && r.chi_tiet[0]) || {};
+        const catOptions = allCatalog
+          .map(
+            (c) =>
+              `<option value="${c.id}" ${c.id === firstItem.tai_nguyen_id ? "selected" : ""}>${ti18n(c.ten_i18n)} (${c.don_vi_tinh})</option>`
+          )
+          .join("");
+
+        return `
+          <div class="card" style="padding:12px; margin-bottom:10px; border:1.5px solid var(--primary); background:#f8fbff;">
+            <div class="flex-between mb-12">
+              <strong>${isEn ? "Edit request" : "Chỉnh sửa phiếu"} ${r.ma_yeu_cau}</strong>
+              ${statusBadge(r.trang_thai)}
+            </div>
+            <div class="form-group">
+              <label>${t("res_name_req")}</label>
+              <select id="edit-hreq-res-${r.id}" class="input">${catOptions}</select>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label>${t("qty_req")}</label>
+                <input id="edit-hreq-qty-${r.id}" type="number" class="input" min="1" value="${firstItem.so_luong_yeu_cau || 1}" />
               </div>
-              <div>${itemsTxt}</div>
-              <div class="text-muted">${r.ly_do_nhu_cau}</div>
-            </div>`;
-        })
-        .join("")
-    : `<p class="text-muted">${t("no_requests")}</p>`;
+              <div class="form-group">
+                <label>${t("urgency_level_req")}</label>
+                <select id="edit-hreq-urg-${r.id}" class="input">
+                  <option value="khan_cap" ${r.muc_do_khan === "khan_cap" ? "selected" : ""}>${t("st_khan_cap")}</option>
+                  <option value="cao" ${r.muc_do_khan === "cao" ? "selected" : ""}>${t("st_cao")}</option>
+                  <option value="binh_thuong" ${r.muc_do_khan === "binh_thuong" ? "selected" : ""}>${t("st_binh_thuong")}</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>${t("need_desc_req")}</label>
+              <input id="edit-hreq-reason-${r.id}" class="input" value="${escHospAttr(r.ly_do_nhu_cau)}" />
+            </div>
+            <div class="flex-gap">
+              <button type="button" class="btn btn-primary btn-sm" onclick="saveHospReqEdit('${r.id}')">${isEn ? "Save changes" : "Lưu thay đổi"}</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="cancelHospReqEdit()">${t("cancel")}</button>
+            </div>
+          </div>`;
+      }
+
+      const footerHtml = canEdit
+        ? `<div class="mt-12"><button type="button" class="btn btn-outline btn-sm" onclick="openHospReqEdit('${r.id}')">${isEn ? "Edit request" : "Sửa yêu cầu"}</button></div>`
+        : `<div class="mt-12" style="padding:8px 10px; border-radius:8px; background:#ecfdf5; border:1px solid #86efac; color:#166534; font-size:12.5px;">
+             ✓ ${isEn
+               ? "Request has been approved and locked. If additional items are needed, please submit a new request."
+               : "Yêu cầu tài nguyên đã được phê duyệt (không thể chỉnh sửa). Nếu phát sinh thêm, vui lòng tạo yêu cầu mới."}
+           </div>`;
+
+      return `
+        <div class="card" style="padding:10px 12px; margin-bottom:8px;">
+          <div class="flex-between">
+            <strong>${r.ma_yeu_cau}</strong>
+            <div class="flex-gap">
+              ${statusBadge(r.muc_do_khan)}
+              ${statusBadge(r.trang_thai)}
+            </div>
+          </div>
+          <div style="margin:4px 0;"><strong>${itemsTxt}</strong></div>
+          <div class="text-muted">${escHospAttr(r.ly_do_nhu_cau)}</div>
+          ${footerHtml}
+        </div>`;
+    })
+    .join("");
+}
+
+async function openHospReqEdit(reqId) {
+  if (!allCatalog.length) allCatalog = await apiFetch("/resource-catalog");
+  editingHospReqId = reqId;
+  renderHospRequestsList();
+}
+
+function cancelHospReqEdit() {
+  editingHospReqId = null;
+  renderHospRequestsList();
+}
+
+async function saveHospReqEdit(reqId) {
+  const isEn = typeof getLang === "function" && getLang() === "en";
+  const resId = document.getElementById(`edit-hreq-res-${reqId}`)?.value;
+  const qty = Number(document.getElementById(`edit-hreq-qty-${reqId}`)?.value);
+  const urg = document.getElementById(`edit-hreq-urg-${reqId}`)?.value;
+  const reason = document.getElementById(`edit-hreq-reason-${reqId}`)?.value.trim();
+
+  if (!resId || !qty || qty <= 0 || !reason) {
+    return showToast(t("err_req_invalid"), "error");
+  }
+
+  try {
+    await apiFetch(`/resource-requests/${reqId}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        muc_do_khan: urg,
+        ly_do_nhu_cau: reason,
+        chi_tiet: [{ tai_nguyen_id: resId, so_luong_yeu_cau: qty }],
+      }),
+    });
+    editingHospReqId = null;
+    showToast(isEn ? "Resource request updated." : "Đã cập nhật phiếu yêu cầu tài nguyên.", "success");
+    await loadHospitalResourcesView();
+  } catch (e) {
+    showToast(e.message, "error");
+    editingHospReqId = null;
+    await loadHospitalResourcesView();
+  }
 }
 
 function renderHospCatalogOptions() {
@@ -538,6 +663,25 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // WebSocket thời gian thực
   connectWS((msg) => {
+    const isEn = typeof getLang === "function" && getLang() === "en";
+    const d = msg.data || msg.payload || msg;
+
+    if (msg.event === "distribution_created") {
+      const isForThisHosp = !d.co_so_y_te_nhan_id || (activeHospital && d.co_so_y_te_nhan_id === activeHospital.id);
+      if (isForThisHosp) {
+        if (editingHospReqId && d.yeu_cau_id === editingHospReqId) editingHospReqId = null;
+        const codeTxt = d.ma_yeu_cau ? ` ${d.ma_yeu_cau}` : "";
+        showToast(
+          isEn
+            ? `✓ Resource request${codeTxt} has been approved & dispatched (locked from editing).`
+            : `✓ Yêu cầu tài nguyên${codeTxt} đã được phê duyệt (không thể chỉnh sửa). Nếu cần thêm, hãy tạo yêu cầu mới.`,
+          "success"
+        );
+      }
+      if (currentHospView === "resources") loadHospitalResourcesView();
+      return;
+    }
+
     showToast(wsLabel(msg.event), "info");
     if (currentHospView === "incoming") loadIncomingView();
     if (currentHospView === "resources") loadHospitalResourcesView();

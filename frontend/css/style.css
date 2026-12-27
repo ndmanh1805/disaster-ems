@@ -481,3 +481,13 @@ table.data-table tr.selected td { background: var(--primary-soft); }
   .sidebar-footer { display: none; }
   .split-main-side, .split-side-main, .grid-4, .grid-3 { grid-template-columns: 1fr; }
 }
+/* Giới hạn chiều cao & hiện thanh trượt dọc khi có nhiều lệnh / phiếu */
+#team-distributions-box,
+#team-requests-box,
+#hosp-distributions-list,
+#hosp-requests-list,
+#distributions-list {
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 6px;
+}

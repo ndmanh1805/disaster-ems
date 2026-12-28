@@ -33,7 +33,50 @@ function makeCircleIcon(label, bg) {
     iconAnchor: [14, 14],
   });
 }
+function getDisasterVisual(status) {
+  if (status === "ket_thuc") {
+    return {
+      pinBg: "#64748b",
+      pinOpacity: 0.72,
+      pulse: false,
+      polyStyle: { color: "#64748b", weight: 1.5, dashArray: "5 5", fillColor: "#94a3b8", fillOpacity: 0.12 },
+    };
+  }
+  if (status === "on_dinh") {
+    return {
+      pinBg: "#d97706",
+      pinOpacity: 0.95,
+      pulse: false,
+      polyStyle: { color: "#d97706", weight: 2, dashArray: "6 4", fillColor: "#f59e0b", fillOpacity: 0.18 },
+    };
+  }
+  return {
+    pinBg: "#c0392b",
+    pinOpacity: 1,
+    pulse: true,
+    polyStyle: { color: "#c0392b", weight: 2.5, fillColor: "#e74c3c", fillOpacity: 0.24 },
+  };
+}
 
+function makeDisasterIcon(label, vis) {
+  const pulseCls = vis.pulse ? "disaster-pin-pulse" : "";
+  return L.divIcon({
+    className: "",
+    html: `<div class="${pulseCls}" style="width:28px;height:28px;border-radius:50%;background:${vis.pinBg};opacity:${vis.pinOpacity};color:#fff;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,0.3);">${label}</div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+  });
+}
+
+function updateOpsLegend() {
+  const el = document.getElementById("ops-map-legend");
+  if (!el) return;
+  el.innerHTML = `
+    <div><span class="ops-legend-dot" style="background:#c0392b;"></span>${t("st_dang_hoat_dong")}</div>
+    <div><span class="ops-legend-dot" style="background:#d97706;"></span>${t("st_on_dinh")}</div>
+    <div><span class="ops-legend-dot" style="background:#64748b;"></span>${t("st_ket_thuc")}</div>
+  `;
+}
 // ==================== NAVIGATION ====================
 
 function updateSubtitle() {
@@ -70,6 +113,14 @@ async function loadOpsMap() {
     opsLayers.teams = L.layerGroup().addTo(opsMap);
     opsLayers.hospitals = L.layerGroup().addTo(opsMap);
     opsLayers.disasters = L.layerGroup().addTo(opsMap);
+    const legend = L.control({ position: "bottomleft" });
+    legend.onAdd = () => {
+      const div = L.DomUtil.create("div", "ops-legend");
+      div.id = "ops-map-legend";
+      return div;
+    };
+    legend.addTo(opsMap);
+    updateOpsLegend();
   }
   const [teams, hospitals, disasters] = await Promise.all([
     apiFetch("/teams"),
@@ -115,18 +166,22 @@ function renderOpsMapLayers() {
       });
   }
 
+  updateOpsLegend();
+
   if (showDis) {
     cacheDisasters
       .filter((x) => !stFilter || x.trang_thai === stFilter)
       .forEach((d) => {
+        const vis = getDisasterVisual(d.trang_thai);
+        const tipHtml = `<strong>${d.ma_khu_vuc} · ${d.ten_khu_vuc}</strong><br/>${t("st_" + d.trang_thai)} · ${t("severity_level", { n: d.muc_do_nghiem_trong })}`;
         if (d.vung_anh_huong_geojson) {
-          const poly = L.geoJSON(d.vung_anh_huong_geojson, {
-            style: { color: "#c0392b", weight: 2, fillColor: "#e74c3c", fillOpacity: 0.22 },
-          });
+          const poly = L.geoJSON(d.vung_anh_huong_geojson, { style: vis.polyStyle });
+          poly.bindTooltip(tipHtml, { sticky: true });
           poly.on("click", () => showOpsDetail("disaster", d));
           poly.addTo(opsLayers.disasters);
         }
-        const m = L.marker([d.vi_do, d.kinh_do], { icon: makeCircleIcon(t("pin_dis"), "#c0392b") });
+        const m = L.marker([d.vi_do, d.kinh_do], { icon: makeDisasterIcon(t("pin_dis"), vis) });
+        m.bindTooltip(tipHtml, { direction: "top", offset: [0, -14] });
         m.on("click", () => showOpsDetail("disaster", d));
         m.addTo(opsLayers.disasters);
       });
@@ -158,13 +213,18 @@ function showOpsDetail(kind, obj) {
       <button class="btn btn-outline btn-block mt-12" onclick="openTeamInManager('${obj.id}')">${t("view_team_profile")}</button>
     `;
   } else if (kind === "disaster") {
+    const actionBtn =
+      obj.trang_thai === "ket_thuc"
+        ? `<div class="mt-12 text-muted" style="padding:8px 10px; border-radius:8px; background:#f1f5f9; font-size:13px;">✓ ${t("st_ket_thuc")}</div>`
+        : `<button class="btn btn-danger btn-block mt-12" onclick="openDispatchFor('${obj.id}')">${t("dispatch_forces")}</button>`;
+
     box.innerHTML = `
       <h3 class="card-title">${obj.ma_khu_vuc} · ${obj.ten_khu_vuc}</h3>
       <div class="mb-12">${statusBadge(obj.trang_thai)} <span class="badge badge-red">${t("severity_level", { n: obj.muc_do_nghiem_trong })}</span></div>
       <p><strong>${t("incident_type")}:</strong> ${ti18n(obj.loai_ten_i18n)}</p>
       <p><strong>${t("est_victims")}:</strong> ${obj.so_nan_nhan_uoc_tinh}</p>
       <p><strong>${t("access_note")}:</strong> ${obj.mo_ta_tiep_can || "—"}</p>
-      <button class="btn btn-danger btn-block mt-12" onclick="openDispatchFor('${obj.id}')">${t("dispatch_forces")}</button>
+      ${actionBtn}
     `;
   }
 }

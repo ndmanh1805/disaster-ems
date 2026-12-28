@@ -491,3 +491,29 @@ table.data-table tr.selected td { background: var(--primary-soft); }
   overflow-y: auto;
   padding-right: 6px;
 }
+/* Hiệu ứng cảnh báo nhấp nháy cho thảm họa đang hoạt động */
+@keyframes disasterPulse {
+  0% { box-shadow: 0 0 0 0 rgba(192, 57, 43, 0.65); }
+  70% { box-shadow: 0 0 0 12px rgba(192, 57, 43, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(192, 57, 43, 0); }
+}
+.disaster-pin-pulse {
+  animation: disasterPulse 1.8s infinite;
+}
+.ops-legend {
+  background: rgba(255, 255, 255, 0.94);
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #d9e2ec;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.ops-legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
